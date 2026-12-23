@@ -84,7 +84,7 @@ Total cost is the fraud let through plus €5 for each payment a person reviews.
 Run it from `backend/`: `pip install -r requirements-ml.txt`, download [creditcard.arff](https://www.openml.org/data/v1/download/1673544/creditcard.arff) (151 MB), then `python -m app.evaluation.fraud_benchmark creditcard.arff`. Source: Dal Pozzolo et al., *Calibrating Probability with Undersampling for Unbalanced Classification*, IEEE CIDM 2015.
 
 ## Tests
-306 pass and 0 fail on SQLite, locally (Python 3.12, network blocked). Phase 4 has not run in CI yet. The last CI run was Phase 3: 274 on SQLite (Python 3.11) and 271 on PostgreSQL, all passing.
+306 pass and 0 fail on SQLite, locally (Python 3.12, network blocked) and in CI (Python 3.11). CI also runs 303 of them on PostgreSQL, all passing; the other 3 test the migrations, which CI runs there separately.
 
 One suite ([`test_every_provider.py`](backend/tests/providers/test_every_provider.py)) runs against all three providers. It sends signed webhooks in each provider's own format and covers forged and repeated events, all three pipelines, approval, missed webhooks and provider outages.
 

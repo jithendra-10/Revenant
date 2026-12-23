@@ -9,12 +9,12 @@ Updated after every change. Newest entry first. The plan is in [PLAN.md](PLAN.md
 | 1. Make it work and make it honest | Code finished and CI passing; key revocation left |
 | 2. Support any payment provider | Merged, CI passing; test on real sandboxes left |
 | 3. Make it safe with money | Merged, CI passing |
-| 4. Fraud risk check | Code finished; not in CI yet |
+| 4. Fraud risk check | Code finished, CI passing |
 | 5. Finance-grade controls | Not started |
 | 6. Recovery model | Not started |
 | 7. Prove it | Not started |
 
-**Tests:** 306 pass, 0 fail (2026-12-23, local; Phase 4 has not run in CI yet)
+**Tests:** 306 pass, 0 fail (2026-12-23, in CI; 303 of them also on PostgreSQL)
 
 **Next:** merge Phase 4, then Phase 5 (login, roles, audit and data protection).
 
