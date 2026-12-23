@@ -1,0 +1,58 @@
+import React from 'react';
+import { PolicySettings } from '../../types';
+import { formatINR, formatPercent } from '../../lib/formatters';
+import { Lock } from 'lucide-react';
+
+interface SettingsScreenProps {
+  settings: PolicySettings;
+}
+
+export const SettingsScreen: React.FC<SettingsScreenProps> = ({ settings }) => {
+  const rows: Array<[string, string, string]> = [
+    ['Human approval above', formatINR(settings.approval_threshold_inr), 'APPROVAL_THRESHOLD_INR'],
+    ['Lowest recovery score to act on', formatPercent(settings.confidence_abstain_threshold, 0), 'CONFIDENCE_ABSTAIN_THRESHOLD'],
+    ['Score shown as high confidence', formatPercent(settings.confidence_auto_threshold, 0), 'CONFIDENCE_AUTO_THRESHOLD'],
+    ['Contacts per case', String(settings.max_contacts_per_case), 'MAX_CONTACTS_PER_CASE'],
+    ['Attempts per case', String(settings.max_case_attempts), 'MAX_CASE_ATTEMPTS'],
+    ['Oldest case to act on', `${settings.case_max_age_hours} hours`, 'CASE_MAX_AGE_HOURS'],
+    ['No messages between', `${settings.quiet_hours_start} and ${settings.quiet_hours_end} IST`, 'QUIET_HOURS_START, QUIET_HOURS_END'],
+    ['Payment link expires after', `${settings.default_link_expiry_hours} hours`, 'DEFAULT_LINK_EXPIRY_HOURS'],
+    ['Contacts per customer in 24 hours (not enforced yet)', String(settings.max_contacts_per_customer_24h), 'MAX_CONTACTS_PER_CUSTOMER_24H'],
+    ['Payment provider', settings.demo_mode ? 'Simulated (demo mode)' : 'Razorpay', 'DEMO_MODE'],
+  ];
+
+  return (
+    <div id="settings-screen" className="space-y-6 max-w-4xl">
+      <div className="pb-3 border-b border-slate-800/80">
+        <h1 className="text-xl font-bold text-white tracking-tight">Settings</h1>
+        <p className="text-xs text-slate-400 mt-0.5">The limits the safety gate uses right now.</p>
+      </div>
+
+      <p className="flex items-center gap-2 p-3 rounded-md bg-[#0E131F] border border-slate-800 text-xs text-slate-300">
+        <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+        Read-only. To change a value, set its variable in the backend's .env file and restart it.
+      </p>
+
+      <div className="rounded-lg border border-slate-800 bg-[#0E131F] overflow-x-auto">
+        <table className="w-full text-left text-xs">
+          <thead className="bg-[#090D16] text-slate-400 uppercase border-b border-slate-800 text-[10px] font-mono">
+            <tr>
+              <th className="py-2.5 px-4">Rule</th>
+              <th className="py-2.5 px-4">Value</th>
+              <th className="py-2.5 px-4">Variable</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-800/80">
+            {rows.map(([label, value, variable]) => (
+              <tr key={variable}>
+                <td className="py-2.5 px-4 text-slate-300">{label}</td>
+                <td className="py-2.5 px-4 text-white font-semibold font-mono">{value}</td>
+                <td className="py-2.5 px-4 text-slate-500 font-mono text-[11px]">{variable}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};

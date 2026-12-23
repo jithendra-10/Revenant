@@ -1,0 +1,105 @@
+# Revenant: Plan
+
+**Goal:** turn a Razorpay hackathon project into a payment recovery engine that works with any provider, and that holds up in interviews at payment companies and banks.
+
+**Rule for every phase:** a phase is finished when its "done when" line is true and tested. No claim goes in the README before the code supports it.
+
+Status lives in [PROGRESS.md](PROGRESS.md). Findings and results live in [REPORT.md](REPORT.md).
+
+## Topic coverage
+What a payments project should cover, and where this one does.
+
+| Topic | Today | Completed in |
+|---|---|---|
+| Failed payments, abandoned checkouts, subscriptions | Working in the demo | Phase 1 |
+| Webhooks, signatures, duplicate protection | Partly working | Phases 2 and 3 |
+| Multiple payment providers | Missing | Phase 2 |
+| Ledger and reconciliation | Basic ledger only | Phase 3 |
+| Refunds, disputes and chargebacks | Only a dispute flag | Phase 3 |
+| Fraud detection | Missing | Phase 4 |
+| Human approval | Working, without login | Phases 1 and 5 |
+| Login, roles, audit and data protection | Audit log only | Phase 5 |
+| Machine learning | Hand-set weights | Phases 4 and 6 |
+| Monitoring, load testing, deployment | Missing | Phase 7 |
+
+## Phase 1: Make it work and make it honest
+- [x] Remove the hardcoded LLM key from the code and README
+- [ ] Revoke the exposed key (project owner, at the provider)
+- [x] Replace untrue README claims
+- [x] Create database tables with a real Alembic migration
+- [x] Use one frontend port everywhere, allowed by CORS
+- [x] Use one approval status name in the backend and UI
+- [x] Connect receipts to the UI and remove the fake receipt hash
+- [x] Show a clear error when the backend is down, instead of silent mock data
+- [x] Remove hardcoded numbers from `/metrics/evaluation` and the UI
+- [x] Block actions on stopped and finished cases
+- [x] Return 409, not 500, when a case is rejected twice
+- [x] Fix the 10 failing tests
+- [ ] Run tests automatically on GitHub (workflow written; it runs once pushed)
+
+**Done when:** a new clone runs from the README, the full demo uses real backend data, and all tests pass in CI.
+
+## Phase 2: Support any payment provider
+- [ ] Rename `RazorpayGateway` to a general `PaymentProvider` interface
+- [ ] Define one internal event format, with a converter per provider
+- [ ] Check Razorpay event names and the event ID location against its docs
+- [ ] Add Stripe and PayPal sandbox adapters
+- [ ] Run one shared test suite against every adapter
+
+**Done when:** the same recovery flow passes for all three providers, with no provider-specific code in the pipelines.
+
+## Phase 3: Make it safe with money
+- [ ] Process webhooks in a background queue, with retries and a failed-event queue
+- [ ] Prevent duplicate actions with database constraints, not only Redis locks
+- [ ] Commit the intent to act before calling a provider (outbox pattern)
+- [ ] Enforce the 24-hour customer contact limit, and add a cooldown
+- [ ] Retry messages that were blocked by quiet hours
+- [ ] Cancel the payment link at the provider once a payment succeeds
+- [ ] Add a double-entry ledger and daily reconciliation
+- [ ] Handle refunds and partial refunds, so recovered totals go back down
+- [ ] Handle disputes and chargebacks: pause recovery, reverse the ledger entry and track the outcome
+
+**Done when:** tests that crash or repeat work at each step produce no duplicate action, reconciliation finds planted mismatches, and refunds and chargebacks leave the ledger balanced.
+
+## Phase 4: Fraud risk check
+Fraud detection supports recovery; it is not a second product. The question it answers is: *is it safe to help this payment go through?* A failed payment may be a stolen card or card testing, and sending a recovery link would help the attacker.
+
+- [ ] Start with rules: many failures in a short time, many cards for one customer, unusual amount
+- [ ] Store the customer and device history those rules need
+- [ ] Add a fraud check to the safety gate: low risk continues, medium goes to human review, high is blocked
+- [ ] Show the reasons for each fraud decision
+- [ ] Train a model on a public dataset and compare it with the rules
+- [ ] Report precision, recall, PR-AUC and the cost of false alarms, never accuracy alone
+
+**Known limit:** public fraud datasets do not have the same fields as provider webhooks. The model is therefore an offline benchmark until matching data exists, and the rules make the live decision.
+
+**Done when:** simulated card-testing attacks are blocked, normal customers still get through, and both rates are in REPORT.md.
+
+## Phase 5: Finance-grade controls
+- [ ] Login and roles (viewer, operator, approver, admin)
+- [ ] Record the logged-in user as the actor, not a name sent by the client
+- [ ] Turn demo endpoints off outside demo mode
+- [ ] Hash-chain the audit log and add a command to verify it
+- [ ] Protect customer data at rest and in logs
+
+**Done when:** an unauthorised user cannot approve anything, and editing an old audit row is detected.
+
+## Phase 6: Recovery model
+- [ ] Train a model and compare it with the current hand-set weights
+- [ ] Use separate training and test data, and report calibration
+- [ ] Label all synthetic results as synthetic
+
+**Done when:** the model beats the rules on unseen data, or the report says it does not and the rules stay.
+
+## Phase 7: Prove it
+- [ ] Structured logs, metrics and a dashboard
+- [ ] Load test with published throughput and latency
+- [ ] Live demo link and a short demo video
+
+**Done when:** a stranger can open the demo and check every resume number in this repo.
+
+## Not doing
+- More screens or extra LLM features
+- Automatic phone calls to customers
+- Handling real money or real card data
+- Identity checks (KYC), anti-money-laundering, lending or credit scoring: separate products, not part of payment recovery

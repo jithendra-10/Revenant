@@ -1,0 +1,236 @@
+/**
+ * Shapes returned by the backend (backend/app/api/serializers.py, metrics.py).
+ * Amounts are in rupees. `null` means "not known": show it as such, never
+ * replace it with a made-up value.
+ */
+
+export type PipelineType = 'PAYMENT_FAILURE' | 'CHECKOUT_ABANDONMENT' | 'MANDATE_FAILURE';
+
+/** Same names as CaseStatus in backend/app/domain/enums.py. */
+export type CaseStatus =
+  | 'DETECTED'
+  | 'ENRICHED'
+  | 'DIAGNOSED'
+  | 'ACTION_PROPOSED'
+  | 'APPROVAL_REQUIRED'
+  | 'ACTION_APPROVED'
+  | 'ACTION_EXECUTED'
+  | 'PAYMENT_PENDING'
+  | 'RECOVERED'
+  | 'MANDATE_RECOVERED'
+  | 'ESCALATED'
+  | 'SUPPRESSED'
+  | 'STOPPED'
+  | 'EXPIRED'
+  | 'ABANDONED_UNRECOVERED';
+
+export const RECOVERED_STATUSES: CaseStatus[] = ['RECOVERED', 'MANDATE_RECOVERED'];
+export const CLOSED_STATUSES: CaseStatus[] = [
+  ...RECOVERED_STATUSES,
+  'SUPPRESSED',
+  'STOPPED',
+  'EXPIRED',
+  'ABANDONED_UNRECOVERED',
+];
+
+export type ConfidenceLevel = 'HIGH' | 'MEDIUM' | 'LOW' | 'UNKNOWN';
+
+export interface SafetyCheck {
+  id: string;
+  name: string;
+  status: 'PASSED' | 'BLOCKED' | 'WARNING';
+  reason: string | null;
+}
+
+export interface DecisionReceipt {
+  receipt_id: string;
+  case_id: string;
+  generated_at: string;
+  /** Whether the AI explanation was written. The decision itself never depends on it. */
+  status: 'OK' | 'GENERATION_FAILED';
+  failure_reason: string | null;
+  llm_model: string | null;
+  prompt_version: string;
+  policy_version: string | null;
+  model_version: string | null;
+  evidence_snapshot: Record<string, unknown>;
+  recoverability_score: number | null;
+  failure_category: string | null;
+  proposed_action: string | null;
+  alternatives_considered: Array<{
+    action: string;
+    expected_net_value: number | null;
+    recovery_probability: number | null;
+  }>;
+  policy_checks: SafetyCheck[];
+  approval_required: boolean;
+  narrative: string | null;
+  email_draft: { subject: string | null; body: string } | null;
+  voice_script_hinglish: string | null;
+}
+
+export interface CaseActionRecord {
+  id: string;
+  action_type: string;
+  status: string;
+  external_ref: string | null;
+  subject: string | null;
+  script: string | null;
+  link_url: string | null;
+  note: string | null;
+  created_at: string;
+}
+
+export interface RecoveryCase {
+  id: string;
+  pipeline: PipelineType;
+  status: CaseStatus;
+  amount: number;
+  currency: string;
+  customer: {
+    masked_email: string | null;
+    masked_phone: string | null;
+    opted_out: boolean;
+    disputed: boolean;
+  };
+  payment_method: string | null;
+  reference_ids: {
+    payment_id: string | null;
+    order_id: string | null;
+    subscription_id: string | null;
+  };
+  recoverability: number | null;
+  confidence: ConfidenceLevel;
+  failure_category: string | null;
+  failure_reason: string | null;
+  recommended_action: string | null;
+  expected_net_value: number | null;
+  approval_required: boolean;
+  active_payment_link_id: string | null;
+  contact_count: number;
+  max_contacts: number;
+  attempt_count: number;
+  model_version: string | null;
+  decision_id: string | null;
+  demo_data: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+/** GET /cases/{id} adds what the list leaves out. */
+export interface CaseDetail extends RecoveryCase {
+  history: AuditEvent[];
+  actions: CaseActionRecord[];
+  receipt: DecisionReceipt | null;
+}
+
+export interface LedgerEntry {
+  id: string;
+  case_id: string;
+  pipeline: PipelineType;
+  payment_ref: string | null;
+  original_amount: number;
+  recovered_amount: number;
+  recovery_percentage: number | null;
+  recovery_timestamp: string;
+  action_taken: string | null;
+  verification_source: string;
+  status: 'SIMULATED' | 'VERIFIED';
+}
+
+export interface AuditEvent {
+  id: string;
+  timestamp: string;
+  event_type: string;
+  actor: string;
+  case_id: string | null;
+  correlation_id: string | null;
+  before_state: string | null;
+  after_state: string | null;
+  result: 'SUCCESS' | 'BLOCKED' | 'FLAGGED' | 'SUPPRESSED' | 'FAILED';
+  details: string;
+  metadata: Record<string, unknown>;
+}
+
+export type NavigationTab =
+  | 'LANDING'
+  | 'OVERVIEW'
+  | 'QUEUE'
+  | 'APPROVALS'
+  | 'LEDGER'
+  | 'ANALYTICS'
+  | 'RECEIPTS'
+  | 'AUDIT'
+  | 'PIPELINES'
+  | 'SETTINGS';
+
+export type DemoScenario = 'PAYMENT_FAILURE' | 'CHECKOUT_ABANDONMENT' | 'MANDATE_FAILURE' | 'HIGH_VALUE';
+
+interface CaseStats {
+  total_cases: number;
+  open_cases: number;
+  recovered_cases: number;
+  escalated_cases: number;
+  approval_required_cases: number;
+  at_risk_amount: number;
+  expected_recovery: number;
+  recovery_rate: number;
+  automation_rate: number;
+  escalation_rate: number;
+}
+
+export interface KPISummary extends CaseStats {
+  gross_recovered_amount: number;
+  safety_gate_blocks: number;
+}
+
+export interface PipelineSummary extends CaseStats {
+  pipeline: PipelineType;
+  recovered_amount: number;
+  top_reason: string | null;
+  avg_recovery_minutes: number | null;
+}
+
+/** GET /settings. Read-only: set through backend environment variables. */
+export interface PolicySettings {
+  approval_threshold_inr: number;
+  max_contacts_per_case: number;
+  max_contacts_per_customer_24h: number;
+  quiet_hours_start: string;
+  quiet_hours_end: string;
+  default_link_expiry_hours: number;
+  confidence_abstain_threshold: number;
+  confidence_auto_threshold: number;
+  max_case_attempts: number;
+  case_max_age_hours: number;
+  demo_mode: boolean;
+}
+
+/** GET /metrics/evaluation: the offline run on synthetic cases. */
+export interface EvaluationMetrics {
+  seed: number;
+  cases: number;
+  data_type: string;
+  note: string;
+  model: {
+    model_version: string;
+    evaluated_cases: number;
+    precision: number;
+    recall: number;
+    f1: number;
+    brier_score: number;
+    calibration: Array<{ bucket: string; cases: number; predicted: number; actual: number }>;
+  };
+  strategies: Array<{
+    policy: string;
+    name: string;
+    recovery_rate: number;
+    net_recovered: number;
+    contacts: number;
+    automation_rate: number;
+    escalation_rate: number;
+    abstention_rate: number;
+    safety_violations: number;
+    violations_by_type: Record<string, number>;
+  }>;
+}

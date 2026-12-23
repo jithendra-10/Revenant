@@ -1,0 +1,136 @@
+# Revenant
+
+A payment recovery engine. It detects failed or abandoned payments, picks a recovery step, checks that step against fixed safety rules, and records the result.
+
+**AI explains, rules decide, and people approve large amounts.**
+
+> **Status: demo in progress.** It uses a simulated Razorpay gateway by default and is not ready for real payments. See the [plan](PLAN.md), [progress](PROGRESS.md), and [report with known issues](REPORT.md).
+
+## What it handles
+
+| Pipeline | Starts from | Usual action |
+|---|---|---|
+| Payment failure | `payment.failed` webhook | Payment link, wait, or suggest another method |
+| Checkout abandonment | Scan every 15 minutes for unpaid orders | Payment link and email |
+| Mandate failure | Failed subscription charge | Retry the charge or send a link |
+
+## How it works
+
+```
+webhook or scan
+   -> verify signature, drop duplicates
+   -> score recoverability, find the cause
+   -> pick the action with the best expected value
+   -> safety gate --> blocked, or sent for human approval
+   -> act (link, email, retry)
+   -> confirmed payment event -> ledger
+```
+
+- **Scoring** uses logistic formulas with hand-set weights. It is not a trained model yet.
+- **The LLM** only writes the explanation, email draft and voice script. If it is missing or fails, recovery continues.
+- **Every state change** goes through a fixed state machine and is written to an audit log.
+- **A case is recovered** only after a confirmed payment, never because a link was sent.
+
+## Safety gate
+Checks run in [`safety_gate.py`](backend/app/services/safety_gate.py) before any action:
+
+- Case is open for action, not stopped or finished
+- Action is allowed for the pipeline
+- Payment is not already captured
+- No dispute, and the customer has not opted out
+- At most 2 contacts per case, and none from 22:00 to 08:00 IST
+- No second active payment link, and the amount is not more than what is owed
+- Subscription is not cancelled or expired
+- At most 3 attempts, and the case is under 72 hours old
+- Recovery score is at least 0.40
+- Amounts above ₹10,000 need human approval
+
+## Simulation result
+500 synthetic payment failures, seed 42:
+
+| Strategy | Recovery rate | Customers contacted | Safety violations |
+|---|---:|---:|---:|
+| Contact everyone | 56.6% | 500 | 158 |
+| **Revenant** | **56.4%** | **389** | **0** |
+
+These come from assumed recovery rates, not real customers. The full table and its limits are in the [report](REPORT.md#simulation-results).
+
+## Run it
+
+**Backend** (Python 3.11 or 3.12). Create `backend/.env`:
+
+```env
+DATABASE_URL=sqlite:///./revenant.db
+CORS_ORIGINS=http://localhost:5173
+DEMO_MODE=true
+# Optional, for AI explanations:
+LLM_API_KEY=
+```
+
+Then:
+
+```bash
+cd backend
+python -m venv .venv
+.venv\Scripts\activate        # Linux/macOS: source .venv/bin/activate
+pip install -r requirements.txt
+alembic upgrade head
+python -m uvicorn app.main:app --reload --port 8000
+```
+
+API docs: http://localhost:8000/docs
+
+If your database was created before migrations were added, run `alembic stamp 0001` once, then `alembic upgrade head`.
+
+**Frontend** (Node 22). It expects the backend at http://localhost:8000; set `VITE_API_BASE_URL` in `frontend/.env` to change that.
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Console: http://localhost:5173. Use **Simulate event** at the top to create a test case. If the backend is down, the console says so.
+
+**Tests:**
+
+```bash
+cd backend
+python -m pytest
+```
+
+The [CI workflow](.github/workflows/ci.yml) runs these, the migrations on PostgreSQL, and the frontend type check and build.
+
+## Main API routes
+
+| Route | Purpose |
+|---|---|
+| `POST /webhooks/razorpay` | Receive signed provider events |
+| `GET /cases`, `GET /cases/{id}` | List cases; view one with its decision, actions and history |
+| `POST /cases/{id}/execute`, `/stop`, `/recheck` | Act on a case |
+| `GET /approvals`, `POST /approvals/{id}/approve`, `/reject` | Human approval |
+| `GET /decisions/{receipt_id}` | Decision explanation |
+| `GET /ledger`, `GET /audit` | Recovered payments and audit trail |
+| `GET /metrics/summary`, `/metrics/pipelines` | Live totals |
+| `GET /metrics/evaluation`, `POST /evaluation/run` | Simulation results |
+| `POST /demo/...` | Simulate payments, orders and mandates |
+
+There is no login yet, so do not expose the API publicly.
+
+## Tech stack
+**Backend:** FastAPI, SQLAlchemy, PostgreSQL or SQLite, Redis, Celery
+**Frontend:** React 19, TypeScript, Vite, Tailwind CSS
+
+## Project layout
+
+```
+backend/app/
+  api/          HTTP routes
+  ingestion/    webhooks, signatures, duplicates
+  pipelines/    the three recovery flows
+  services/     safety gate, gateway, scoring value, LLM
+  ml/           recovery scoring
+  evaluation/   simulation
+  domain/       statuses and state machine
+frontend/src/   operator console
+```

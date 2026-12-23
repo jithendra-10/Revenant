@@ -1,0 +1,7 @@
+{
+  "name": "Revenant v2",
+  "description": "Bounded, Explainable AI Revenue Recovery for Razorpay Merchants with multi-pipeline automation, Safety Gate policy controls, and verifiable Decision Receipts.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
+
