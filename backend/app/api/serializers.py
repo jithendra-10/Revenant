@@ -7,9 +7,18 @@ null if the currency has no rate. A value that is not known is returned as null 
 from datetime import datetime, timezone
 
 from app.config import Settings, get_settings
-from app.db.models import ActionRecord, AuditLog, DecisionReceipt, RecoveryCase, RecoveryLedger
+from app.db.models import (
+    ActionRecord,
+    AuditLog,
+    DecisionReceipt,
+    LedgerTransaction,
+    ReconciliationRun,
+    RecoveryCase,
+    RecoveryLedger,
+)
 from app.domain.enums import AuditEventType, BlockReason
-from app.domain.money import to_inr_paise, to_major
+from app.domain.money import format_money, to_inr_paise, to_major
+from app.services.books import Totals
 
 
 def _mask_email(email: str | None) -> str | None:
@@ -37,7 +46,7 @@ def confidence_label(score: float | None, settings: Settings) -> str:
     return "LOW"
 
 
-def _iso(value: datetime) -> str:
+def iso(value: datetime) -> str:
     """SQLite drops the timezone; every stored time is UTC, so say so."""
     return (value if value.tzinfo else value.replace(tzinfo=timezone.utc)).isoformat()
 
@@ -91,8 +100,8 @@ def case_to_dict(case: RecoveryCase, *, receipt_id: str | None = None, settings:
         "model_version": case.model_version,
         "decision_id": receipt_id,
         "demo_data": case.demo_data,
-        "created_at": _iso(case.created_at),
-        "updated_at": _iso(case.updated_at),
+        "created_at": iso(case.created_at),
+        "updated_at": iso(case.updated_at),
     }
 
 
@@ -123,8 +132,8 @@ def action_to_dict(action: ActionRecord) -> dict:
         "subject": payload.get("subject"),
         "script": payload.get("script"),
         "link_url": result.get("url") or result.get("short_url"),  # rows from before 0003 use the second
-        "note": result.get("reason") or result.get("error"),
-        "created_at": _iso(action.created_at),
+        "note": action.last_error or result.get("reason") or result.get("error"),
+        "created_at": iso(action.created_at),
     }
 
 
@@ -140,13 +149,37 @@ _AUDIT_RESULTS = {
     AuditEventType.CASE_SUPPRESSED.value: "SUPPRESSED",
     AuditEventType.APPROVAL_REQUESTED.value: "FLAGGED",
     AuditEventType.EMAIL_FAILED.value: "FAILED",
+    AuditEventType.ACTION_FAILED.value: "FAILED",
+    AuditEventType.EVENT_FAILED.value: "FAILED",
+    AuditEventType.MESSAGE_DELAYED.value: "DELAYED",
+    AuditEventType.EXTRA_PAYMENT.value: "FLAGGED",
+    AuditEventType.RECOVERY_PAUSED.value: "FLAGGED",
     AuditEventType.RECEIPT_GENERATION_FAILED.value: "FAILED",
 }
+
+
+def _money_text(meta: dict) -> str:
+    if meta.get("amount") is None:
+        return ""
+    return f" of {format_money(meta['amount'], meta.get('currency') or 'INR')}"
 
 
 def _audit_details(entry: AuditLog) -> str:
     meta = entry.event_metadata or {}
     event = entry.event_type
+    if event == AuditEventType.DISPUTE_UPDATED.value:
+        return f"Dispute {meta.get('dispute_id')}{_money_text(meta)}: {entry.after_state}"
+    if event in {AuditEventType.PAYMENT_REFUNDED.value, AuditEventType.REFUND_FAILED.value}:
+        what = "failed" if event == AuditEventType.REFUND_FAILED.value else "paid back"
+        return f"Refund {meta.get('refund_id')}{_money_text(meta)} {what}"
+    if event == AuditEventType.EXTRA_PAYMENT.value:
+        return f"Payment {meta.get('payment_id')} came in on top of the first one and has to be given back"
+    if event == AuditEventType.LINK_CLOSED.value:
+        return f"Payment link {meta.get('link_id')}: {meta.get('state')}"
+    if event == AuditEventType.MESSAGE_DELAYED.value:
+        return f"{meta.get('action')} waits until {meta.get('until')} ({meta.get('block_reason')})"
+    if event == AuditEventType.EVENT_FAILED.value:
+        return f"Event {meta.get('event_id')} could not be processed: {meta.get('reason')}"
     if entry.before_state and entry.after_state:
         text = f"{entry.before_state} -> {entry.after_state}"
         return f"{text} ({meta['reason']})" if meta.get("reason") else text
@@ -176,7 +209,7 @@ def _audit_details(entry: AuditLog) -> str:
 def audit_to_dict(entry: AuditLog) -> dict:
     return {
         "id": entry.id,
-        "timestamp": _iso(entry.timestamp),
+        "timestamp": iso(entry.timestamp),
         "event_type": entry.event_type,
         "actor": entry.actor,
         "case_id": entry.case_id,
@@ -193,8 +226,50 @@ def audit_to_dict(entry: AuditLog) -> dict:
 # Ledger
 # ---------------------------------------------------------------------------
 
-def ledger_to_dict(entry: RecoveryLedger) -> dict:
+def transaction_to_dict(transaction: LedgerTransaction) -> dict:
+    currency = transaction.currency
+    return {
+        "id": transaction.id,
+        "kind": transaction.kind,
+        "case_id": transaction.case_id,
+        "provider": transaction.provider,
+        "reference": transaction.reference,
+        "currency": currency,
+        "created_at": iso(transaction.created_at),
+        "lines": [{"account": x.account, "amount": to_major(x.amount, currency)} for x in transaction.lines],
+    }
+
+
+def reconciliation_to_dict(run: ReconciliationRun) -> dict:
+    issues = []
+    for issue in run.issues:
+        currency = issue.get("currency")
+        amounts = {
+            k: to_major(issue[k], currency) if currency and issue.get(k) is not None else None for k in ("ours", "theirs")
+        }
+        issues.append({"provider": None, "case_id": None, "payment_id": None, "currency": None, **issue, **amounts})
+    return {
+        "id": run.id,
+        "started_at": iso(run.started_at),
+        "checked": run.checked,
+        "not_checked": run.not_checked,
+        "issues": issues,
+    }
+
+
+def _money_state(totals: Totals) -> str:
+    if totals.held:
+        return "DISPUTED"
+    if totals.lost:
+        return "CHARGED_BACK"
+    if totals.refunded:
+        return "PARTLY_REFUNDED" if totals.net else "REFUNDED"
+    return "KEPT"
+
+
+def ledger_to_dict(entry: RecoveryLedger, totals: Totals | None) -> dict:
     orig, rec = entry.original_amount, entry.recovered_amount
+    totals = totals or Totals(entry.currency)
     simulated = entry.simulated or entry.demo_data
     return {
         "id": entry.id,
@@ -207,10 +282,15 @@ def ledger_to_dict(entry: RecoveryLedger) -> dict:
         "recovered_amount": to_major(rec, entry.currency),
         "original_amount_inr": _to_inr(orig, entry.currency),
         "recovered_amount_inr": _to_inr(rec, entry.currency),
+        "refunded_amount": to_major(totals.refunded, entry.currency),
+        "disputed_amount": to_major(totals.held + totals.lost, entry.currency),
+        "net_amount": to_major(totals.net, entry.currency),
+        "net_amount_inr": _to_inr(totals.net, entry.currency),
         "recovery_percentage": round(rec / orig * 100, 1) if orig else None,
-        "recovery_timestamp": _iso(entry.verified_at),
+        "recovery_timestamp": iso(entry.verified_at),
         "action_taken": entry.action,
         "verification_source": "Simulated payment event" if simulated else entry.verified_by,
+        "money_state": _money_state(totals),
         # Demo payments are never presented as verified money.
         "status": "SIMULATED" if simulated else "VERIFIED",
     }
@@ -231,6 +311,7 @@ _PASSED_CHECKS = {
     "active_link_exists": "No other active payment link",
     "amount_within_outstanding": "Amount is not more than what is owed",
     "subscription_eligible_for_retry": "Subscription can be retried",
+    "provider_stopped_retrying": "Provider no longer charges by itself",
     "attempt_count": "Attempt limit not reached",
     "case_age_hours": "Case is recent enough",
     "recoverability_score": "Recovery score is high enough",
@@ -288,7 +369,7 @@ def receipt_to_dict(receipt: DecisionReceipt, currency: str) -> dict:
     return {
         "receipt_id": receipt.id,
         "case_id": receipt.case_id,
-        "generated_at": _iso(receipt.generated_at),
+        "generated_at": iso(receipt.generated_at),
         "status": receipt.status,
         "failure_reason": receipt.failure_reason,
         "llm_model": receipt.llm_model,

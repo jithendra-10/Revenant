@@ -50,6 +50,7 @@ export const AuditLogScreen: React.FC<AuditLogScreenProps> = ({
         return 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30';
       case 'FAILED':
       case 'FLAGGED':
+      case 'DELAYED':
         return 'bg-amber-500/10 text-amber-300 border-amber-500/30';
       case 'BLOCKED':
       case 'SUPPRESSED':

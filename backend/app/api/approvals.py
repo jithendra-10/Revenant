@@ -13,6 +13,7 @@ from app.api.serializers import case_to_dict
 from app.db.repositories import list_cases
 from app.db.session import get_db
 from app.domain.enums import CaseStatus
+from app.services import actions
 from app.services import approval as approval_service
 
 router = APIRouter(prefix="/approvals", tags=["approvals"])
@@ -41,6 +42,8 @@ def approve_case(case_id: str, body: ApproveRequest, db: Session = Depends(get_d
     require_awaiting_approval(case)
     result = approval_service.approve_case(db, case, actor=body.actor, reason=body.note or body.reason)
     db.commit()
+    actions.run_case_actions(db, case_id)
+    db.expire_all()
     return {"data": {"case": case_to_dict(case), "approval": result}, "meta": {}}
 
 

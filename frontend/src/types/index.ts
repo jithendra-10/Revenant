@@ -141,11 +141,56 @@ export interface LedgerEntry {
   recovered_amount: number;
   original_amount_inr: number | null;
   recovered_amount_inr: number | null;
+  refunded_amount: number;
+  /** Held back by an open dispute, or lost in one. */
+  disputed_amount: number;
+  /** What is left after refunds and disputes. */
+  net_amount: number;
+  net_amount_inr: number | null;
   recovery_percentage: number | null;
   recovery_timestamp: string;
   action_taken: string | null;
   verification_source: string;
   status: 'SIMULATED' | 'VERIFIED';
+  money_state: 'KEPT' | 'PARTLY_REFUNDED' | 'REFUNDED' | 'DISPUTED' | 'CHARGED_BACK';
+}
+
+/** GET /ledger/balances: each currency must add up to zero. */
+export interface CurrencyBalance {
+  currency: string;
+  accounts: Array<{ account: string; balance: number }>;
+  balanced: boolean;
+}
+
+/** GET /reconciliation: the last comparison with the payment providers. */
+export interface ReconciliationRun {
+  id: string;
+  started_at: string;
+  checked: number;
+  not_checked: number;
+  issues: Array<{
+    kind: string;
+    detail: string;
+    provider: ProviderName | null;
+    case_id: string | null;
+    payment_id: string | null;
+    currency: string | null;
+    ours: number | null;
+    theirs: number | null;
+  }>;
+}
+
+/** GET /queue: work that is waiting, running or has failed for good. */
+export interface WorkItem {
+  id: string;
+  kind: 'event' | 'action';
+  name: string;
+  case_id: string | null;
+  status: 'pending' | 'running' | 'failed';
+  attempts: number;
+  last_error: string | null;
+  next_attempt_at: string | null;
+  created_at: string;
 }
 
 export interface AuditEvent {
@@ -157,7 +202,7 @@ export interface AuditEvent {
   correlation_id: string | null;
   before_state: string | null;
   after_state: string | null;
-  result: 'SUCCESS' | 'BLOCKED' | 'FLAGGED' | 'SUPPRESSED' | 'FAILED';
+  result: 'SUCCESS' | 'BLOCKED' | 'FLAGGED' | 'SUPPRESSED' | 'FAILED' | 'DELAYED';
   details: string;
   metadata: Record<string, unknown>;
 }
@@ -192,6 +237,10 @@ interface CaseStats {
 
 export interface KPISummary extends CaseStats {
   gross_recovered_amount: number;
+  /** After refunds and disputes. */
+  net_recovered_amount: number;
+  refunded_amount: number;
+  disputed_amount: number;
   safety_gate_blocks: number;
   /** Cases in a currency with no reference rate. They are not in the totals. */
   cases_without_inr_rate: number;
@@ -209,6 +258,8 @@ export interface PolicySettings {
   approval_threshold_inr: number;
   max_contacts_per_case: number;
   max_contacts_per_customer_24h: number;
+  contact_cooldown_minutes: number;
+  default_timezone: string;
   quiet_hours_start: string;
   quiet_hours_end: string;
   default_link_expiry_hours: number;

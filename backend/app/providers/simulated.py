@@ -18,7 +18,8 @@ from urllib.parse import parse_qsl
 
 import httpx
 
-from app.domain.money import decimals
+from app.domain.money import decimals, to_minor
+from app.providers.base import DisputeState
 
 
 @dataclass(frozen=True)
@@ -41,6 +42,10 @@ def _new_id(prefix: str) -> str:
     return prefix + uuid.uuid4().hex[:14]
 
 
+class LinkClosedError(Exception):
+    """A customer tried to pay a link that was cancelled or already paid."""
+
+
 class SimulatedProvider(ABC):
     default_currency = "USD"
 
@@ -50,6 +55,9 @@ class SimulatedProvider(ABC):
         self.orders: dict[str, dict] = {}
         self.subscriptions: dict[str, dict] = {}
         self.links: dict[str, dict] = {}
+        self.refunds: dict[str, dict] = {}
+        self.disputes: dict[str, dict] = {}
+        self.started_at = time.time()
         self.requests: list[tuple[str, str, Any]] = []  # for tests
         self.transport = httpx.MockTransport(self._handle)
 
@@ -94,6 +102,21 @@ class SimulatedProvider(ABC):
         self, subscription_id: str, *, amount: int, currency: str, payment_id: str | None = None
     ) -> Webhook: ...
 
+    @abstractmethod
+    def stop_subscription(self, subscription_id: str, *, cancelled: bool = False) -> Webhook:
+        """The provider gives up charging, or the subscription is cancelled."""
+
+    @abstractmethod
+    def refund(self, payment_id: str, *, amount: int, currency: str) -> Webhook: ...
+
+    @abstractmethod
+    def fail_refund(self, refund_id: str) -> Webhook: ...
+
+    @abstractmethod
+    def dispute(
+        self, payment_id: str, state: DisputeState, *, amount: int, currency: str, dispute_id: str | None = None
+    ) -> Webhook: ...
+
 
 class SimulatedRazorpay(SimulatedProvider):
     default_currency = "INR"
@@ -121,7 +144,21 @@ class SimulatedRazorpay(SimulatedProvider):
                 order = {"id": _new_id("order_"), "status": "created", **body}
                 self.orders[order["id"]] = order
                 return 200, order
+            case ("GET", "payment_links"):
+                wanted = request.url.params.get("reference_id")
+                return 200, {"payment_links": [x for x in self.links.values() if x.get("reference_id") == wanted]}
+            case ("GET", "payment_links", link_id) if link_id in self.links:
+                return 200, self.links[link_id]
+            case ("POST", "payment_links", link_id, "cancel") if link_id in self.links:
+                if self.links[link_id]["status"] != "created":
+                    return 400, {"error": {"code": "BAD_REQUEST_ERROR", "description": "Payment link is not open"}}
+                self.links[link_id]["status"] = "cancelled"
+                return 200, self.links[link_id]
+            case ("GET", "disputes"):
+                return 200, {"items": list(self.disputes.values()), "has_more": False}
             case ("POST", "payment_links"):
+                if any(x.get("reference_id") == body["reference_id"] for x in self.links.values()):
+                    return 400, {"error": {"code": "BAD_REQUEST_ERROR", "description": "reference_id already exists"}}
                 link_id = _new_id("plink_")
                 link = {"id": link_id, "status": "created", "short_url": f"https://rzp.io/simulated/{link_id}", **body}
                 self.links[link_id] = link
@@ -196,8 +233,11 @@ class SimulatedRazorpay(SimulatedProvider):
         return self._event("payment.captured", payment=payment)
 
     def pay_link(self, link_id, *, amount, currency, case_id):
-        link = {"id": link_id, "status": "paid", "amount": amount, "notes": {"case_id": case_id}}
+        link = self.links.setdefault(link_id, {"id": link_id, "status": "created", "amount": amount})
+        if link["status"] != "created":
+            raise LinkClosedError(link["status"])
         payment = self._payment(amount=amount, currency=currency, order_id=_new_id("order_"))
+        link.update(status="paid", notes={"case_id": case_id}, payments=[{"payment_id": payment["id"]}])
         return self._event("payment_link.paid", payment_link=link, payment=payment)
 
     def fail_subscription(
@@ -219,7 +259,44 @@ class SimulatedRazorpay(SimulatedProvider):
             failure, amount=amount, currency=currency, method=method, email=email, contact=phone,
             invoice_id=invoice["id"],
         )  # fmt: skip
-        return self._event("subscription.pending", subscription=subscription, payment=payment)
+        halted = subscription["status"] == "halted"
+        event_type = "subscription.halted" if halted else "subscription.pending"
+        return self._event(event_type, subscription=subscription, payment=payment)
+
+    def stop_subscription(self, subscription_id, *, cancelled=False):
+        status = "cancelled" if cancelled else "halted"
+        self.subscriptions[subscription_id]["status"] = status
+        return self._event(f"subscription.{status}", subscription=self.subscriptions[subscription_id])
+
+    def refund(self, payment_id, *, amount, currency):
+        payment = self.payments[payment_id]
+        payment["amount_refunded"] = payment.get("amount_refunded", 0) + amount
+        if payment["amount_refunded"] >= payment["amount"]:
+            payment["status"] = "refunded"
+        refund = {"id": _new_id("rfnd_"), "payment_id": payment_id, "amount": amount, "currency": currency,
+                  "status": "processed"}  # fmt: skip
+        self.refunds[refund["id"]] = refund
+        return self._event("refund.processed", refund=refund, payment=payment)
+
+    def fail_refund(self, refund_id):
+        refund = self.refunds[refund_id]
+        refund["status"] = "failed"
+        payment = self.payments[refund["payment_id"]]
+        payment["amount_refunded"] -= refund["amount"]
+        payment["status"] = "captured"
+        return self._event("refund.failed", refund=refund, payment=payment)
+
+    def dispute(self, payment_id, state, *, amount, currency, dispute_id=None):
+        dispute = {
+            "id": dispute_id or _new_id("disp_"), "payment_id": payment_id, "amount": amount, "currency": currency,
+            "amount_deducted": amount if state == DisputeState.LOST else 0,
+            "phase": "retrieval" if state == DisputeState.INQUIRY else "chargeback",
+            "status": state.value.lower() if state != DisputeState.INQUIRY else "open",
+        }  # fmt: skip
+        self.disputes[dispute["id"]] = dispute
+        ended = state not in {DisputeState.OPEN, DisputeState.INQUIRY}
+        event_type = f"payment.dispute.{state.value.lower() if ended else 'created'}"
+        return self._event(event_type, dispute=dispute, payment=self.payments[payment_id])
 
     def charge_subscription(self, subscription_id, *, amount, currency, payment_id=None):
         subscription = self.subscriptions.setdefault(subscription_id, {"id": subscription_id})
@@ -228,6 +305,7 @@ class SimulatedRazorpay(SimulatedProvider):
         for invoice in self.invoices.values():
             if invoice["subscription_id"] == subscription_id:
                 invoice.update(status="paid", payment_id=payment["id"])
+                payment["invoice_id"] = invoice["id"]
         return self._event("subscription.charged", subscription=subscription, payment=payment)
 
 
@@ -245,12 +323,29 @@ class SimulatedStripe(SimulatedProvider):
         super().__init__(secret)
         self.invoices: dict[str, dict] = {}
         self.declines_next_retry = False
+        self._sessions_by_key: dict[str, tuple[dict, dict]] = {}
 
     def _answer(self, request, path, body):
         params = request.url.params
         match (request.method, *path[1:]):
             case ("GET", "payment_intents", payment_id) if payment_id in self.payments:
-                return 200, self.payments[payment_id]
+                refunded = sum(
+                    r["amount"]
+                    for r in self.refunds.values()
+                    if r["payment_intent"] == payment_id and r["status"] == "succeeded"
+                )
+                charge = {"id": f"ch_{payment_id}", "amount_refunded": refunded}
+                return 200, {**self.payments[payment_id], "latest_charge": charge}
+            case ("GET", "disputes"):
+                wanted = params.get("payment_intent")
+                return 200, {"data": [d for d in self.disputes.values() if d["payment_intent"] == wanted]}
+            case ("GET", "invoices", invoice_id) if invoice_id in self.invoices:
+                return 200, self.invoices[invoice_id]
+            case ("POST", "checkout", "sessions", session_id, "expire") if session_id in self.orders:
+                if self.orders[session_id]["status"] != "open":
+                    return 400, {"error": {"type": "invalid_request_error"}}
+                self.orders[session_id]["status"] = "expired"
+                return 200, self.orders[session_id]
             case ("GET", "checkout", "sessions", session_id) if session_id in self.orders:
                 return 200, self.orders[session_id]
             case ("GET", "subscriptions", subscription_id) if subscription_id in self.subscriptions:
@@ -260,23 +355,39 @@ class SimulatedStripe(SimulatedProvider):
                 items = []
                 for invoice in self.invoices.values():
                     intent = invoice["_intent"]
+                    if not intent:
+                        continue
+                    if params.get("status") == "paid" and self.payments[intent]["status"] != "succeeded":
+                        continue
                     if params.get("invoice") == invoice["id"]:
                         items.append({"payment": {"type": "payment_intent", "payment_intent": self.payments[intent]}})
                     elif params.get("payment[payment_intent]") == intent:
                         items.append({"invoice": invoice, "payment": {"payment_intent": intent}})
                 return 200, {"object": "list", "data": items}
             case ("POST", "invoices", invoice_id, "pay") if invoice_id in self.invoices:
+                if self.invoices[invoice_id]["status"] != "open":
+                    return 400, {"error": {"type": "invalid_request_error"}}
+                if isinstance(body, dict) and body.get("paid_out_of_band") == "true":
+                    self.invoices[invoice_id].update(status="paid", amount_remaining=0, _intent=None)
+                    return 200, self.invoices[invoice_id]
                 if self.declines_next_retry:
                     error = {"type": "card_error", "code": "card_declined", "decline_code": "insufficient_funds"}
                     return 402, {"error": error}
                 return 200, self.invoices[invoice_id]
             case ("POST", "checkout", "sessions"):
+                key = request.headers["idempotency-key"]
+                if key in self._sessions_by_key:
+                    first, session = self._sessions_by_key[key]
+                    if first != body:  # as the real one does
+                        return 400, {"error": {"type": "idempotency_error"}}
+                    return 200, session
                 session = self._session(
                     amount=int(body["line_items[0][price_data][unit_amount]"]),
                     currency=body["line_items[0][price_data][currency]"],
                     case_id=body.get("payment_intent_data[metadata][case_id]"),
                     expires_at=int(body.get("expires_at") or time.time() + 86400),
                 )
+                self._sessions_by_key[key] = (body, session)
                 return 200, session
         return 404, {"error": {"type": "invalid_request_error", "code": "resource_missing"}}
 
@@ -366,6 +477,8 @@ class SimulatedStripe(SimulatedProvider):
     def pay_link(self, link_id, *, amount, currency, case_id):
         if link_id not in self.orders:
             self._session(amount=amount, currency=currency, case_id=case_id, expires_at=0, session_id=link_id)
+        if self.orders[link_id]["status"] != "open":
+            raise LinkClosedError(self.orders[link_id]["status"])
         return self.pay(amount=amount, currency=currency, order_id=link_id, case_id=case_id)
 
     def fail_subscription(
@@ -408,6 +521,40 @@ class SimulatedStripe(SimulatedProvider):
         subscription.update(status="active", latest_invoice=invoice["id"])
         return self._event("invoice.paid", invoice)
 
+    def stop_subscription(self, subscription_id, *, cancelled=False):
+        subscription = self.subscriptions[subscription_id]
+        subscription["status"] = "canceled" if cancelled else "unpaid"
+        return self._event(f"customer.subscription.{'deleted' if cancelled else 'updated'}", subscription)
+
+    def refund(self, payment_id, *, amount, currency):
+        refund = {
+            "id": _new_id("re_"), "object": "refund", "payment_intent": payment_id, "amount": amount,
+            "currency": currency.lower(), "status": "succeeded",
+        }  # fmt: skip
+        self.refunds[refund["id"]] = refund
+        return self._event("refund.created", refund)
+
+    def fail_refund(self, refund_id):
+        self.refunds[refund_id]["status"] = "failed"
+        return self._event("refund.failed", self.refunds[refund_id])
+
+    _DISPUTES = {
+        DisputeState.INQUIRY: ("created", "warning_needs_response"),
+        DisputeState.OPEN: ("created", "needs_response"),
+        DisputeState.WON: ("closed", "won"),
+        DisputeState.LOST: ("closed", "lost"),
+        DisputeState.CLOSED: ("closed", "warning_closed"),
+    }
+
+    def dispute(self, payment_id, state, *, amount, currency, dispute_id=None):
+        event_type, status = self._DISPUTES[state]
+        dispute = {
+            "id": dispute_id or _new_id("du_"), "object": "dispute", "payment_intent": payment_id, "amount": amount,
+            "currency": currency.lower(), "status": status,
+        }  # fmt: skip
+        self.disputes[dispute["id"]] = dispute
+        return self._event(f"charge.dispute.{event_type}", dispute)
+
 
 class SimulatedPayPal(SimulatedProvider):
     _CARD_CODES = {
@@ -424,9 +571,12 @@ class SimulatedPayPal(SimulatedProvider):
     def __init__(self, secret: str):
         super().__init__(secret)
         self.declines_next_retry = False
+        self.sales: dict[str, dict] = {}
 
     def _answer(self, request, path, body):
         match (request.method, *path):
+            case ("GET", "v1", "payments", "sale", sale_id) if sale_id in self.sales:
+                return 200, self.sales[sale_id]
             case ("POST", "v1", "oauth2", "token"):
                 return 200, {"access_token": "simulated", "expires_in": 32400}
             case ("POST", "v1", "notifications", "verify-webhook-signature"):
@@ -451,6 +601,32 @@ class SimulatedPayPal(SimulatedProvider):
                 if self.declines_next_retry:
                     return 422, {"name": "UNPROCESSABLE_ENTITY", "details": [{"issue": "PAYMENT_DENIED"}]}
                 return 202, {}
+            case ("PATCH", "v1", "billing", "subscriptions", subscription_id) if subscription_id in self.subscriptions:
+                [change] = body
+                if (change["op"], change["path"]) != ("replace", "/billing_info/outstanding_balance"):
+                    return 422, {"name": "UNPROCESSABLE_ENTITY"}
+                self.subscriptions[subscription_id]["billing_info"]["outstanding_balance"] = change["value"]
+                return 204, {}
+            case ("GET", "v1", "customer", "disputes"):
+                wanted = request.url.params.get("disputed_transaction_id")
+                found = [d for d in self.disputes.values() if self._disputed(d) == wanted]
+                return 200, {"items": [{k: v for k, v in d.items() if k != "dispute_outcome"} for d in found]}
+            case ("GET", "v1", "customer", "disputes", dispute_id) if dispute_id in self.disputes:
+                return 200, self.disputes[dispute_id]
+            case ("GET", "v2", "invoicing", "invoices", invoice_id) if invoice_id in self.links:
+                return 200, self.links[invoice_id]
+            case ("POST", "v2", "invoicing", "invoices", invoice_id, "cancel") if invoice_id in self.links:
+                if self.links[invoice_id]["status"] != "UNPAID":
+                    return 422, {"name": "UNPROCESSABLE_ENTITY"}
+                self.links[invoice_id]["status"] = "CANCELLED"
+                return 204, {}
+            case ("POST", "v2", "invoicing", "search-invoices"):
+                found = [x for x in self.links.values() if x["detail"].get("invoice_number") == body["invoice_number"]]
+                return 200, {"items": [{"id": x["id"], "status": x["status"]} for x in found]}
+            case ("POST", "v2", "invoicing", "invoices") if any(
+                x["detail"].get("invoice_number") == body["detail"]["invoice_number"] for x in self.links.values()
+            ):
+                return 422, {"details": [{"issue": "DUPLICATE_INVOICE_NUMBER"}]}
             case ("POST", "v2", "invoicing", "invoices"):
                 invoice = {"id": f"INV2-{self._id()}", "status": "DRAFT", **body}
                 self.links[invoice["id"]] = invoice
@@ -458,6 +634,7 @@ class SimulatedPayPal(SimulatedProvider):
             case ("POST", "v2", "invoicing", "invoices", invoice_id, "send") if invoice_id in self.links:
                 self.links[invoice_id]["status"] = "UNPAID"
                 href = f"https://www.sandbox.paypal.com/invoice/p/simulated#{invoice_id}"
+                self.links[invoice_id]["detail"]["metadata"] = {"recipient_view_url": href}
                 return 200, {"href": href, "rel": "payer-view", "method": "GET"}
         return 404, {"name": "RESOURCE_NOT_FOUND"}
 
@@ -524,7 +701,11 @@ class SimulatedPayPal(SimulatedProvider):
         return self._event("PAYMENT.CAPTURE.COMPLETED", capture)
 
     def pay_link(self, link_id, *, amount, currency, case_id):
-        invoice = self.links.setdefault(link_id, {"id": link_id, "detail": {"reference": case_id}})
+        invoice = self.links.setdefault(
+            link_id, {"id": link_id, "status": "UNPAID", "detail": {"reference": case_id}}
+        )
+        if invoice["status"] != "UNPAID":
+            raise LinkClosedError(invoice["status"])
         capture = self._capture(None, amount=amount, currency=currency, order_id=None, status="COMPLETED")
         paid = self._money(amount, currency)
         invoice.update(
@@ -565,4 +746,69 @@ class SimulatedPayPal(SimulatedProvider):
             "amount": {"total": self._money(amount, currency)["value"], "currency": currency},
             "billing_agreement_id": subscription_id,
         }
+        self.sales[sale["id"]] = sale
         return self._event("PAYMENT.SALE.COMPLETED", sale)
+
+    def stop_subscription(self, subscription_id, *, cancelled=False):
+        status = "CANCELLED" if cancelled else "SUSPENDED"
+        self.subscriptions[subscription_id]["status"] = status
+        return self._event(f"BILLING.SUBSCRIPTION.{status}", self.subscriptions[subscription_id])
+
+    def refund(self, payment_id, *, amount, currency):
+        money = self._money(amount, currency)
+        refund = {"id": self._id(), "payment": payment_id, "minor": amount}
+        self.refunds[refund["id"]] = refund
+        payment = self.sales.get(payment_id) or self.payments[payment_id]
+        taken_back = sum(r["minor"] for r in self.refunds.values() if r["payment"] == payment_id)
+        total = payment["amount"].get("total") or payment["amount"]["value"]
+        status = "REFUNDED" if taken_back >= to_minor(total, currency) else "PARTIALLY_REFUNDED"
+        if payment_id in self.sales:
+            payment["state"] = status.lower()
+            amount_v1 = {"total": money["value"], "currency": currency}
+            resource = {"id": refund["id"], "sale_id": payment_id, "state": "completed", "amount": amount_v1}
+            return self._event("PAYMENT.SALE.REFUNDED", resource)
+        payment["status"] = status
+        return self._event("PAYMENT.CAPTURE.REFUNDED", self._refund_resource(refund, money, "COMPLETED"))
+
+    def _refund_resource(self, refund: dict, money: dict, status: str) -> dict:
+        base = "https://api-m.paypal.com/v2/payments"
+        return {
+            "id": refund["id"],
+            "amount": money,
+            "status": status,
+            "links": [
+                {"rel": "self", "method": "GET", "href": f"{base}/refunds/{refund['id']}"},
+                {"rel": "up", "method": "GET", "href": f"{base}/captures/{refund['payment']}"},
+            ],
+        }
+
+    def fail_refund(self, refund_id):
+        refund = self.refunds.pop(refund_id)
+        payment = self.payments[refund["payment"]]
+        payment["status"] = "COMPLETED"
+        money = self._money(refund["minor"], payment["amount"]["currency_code"])
+        return self._event("PAYMENT.REFUND.FAILED", self._refund_resource(refund, money, "FAILED"))
+
+    _OUTCOMES = {
+        DisputeState.WON: "RESOLVED_SELLER_FAVOUR",
+        DisputeState.LOST: "RESOLVED_BUYER_FAVOUR",
+        DisputeState.CLOSED: "CANCELED_BY_BUYER",
+    }
+
+    @staticmethod
+    def _disputed(dispute: dict) -> str:
+        return dispute["disputed_transactions"][0]["seller_transaction_id"]
+
+    def dispute(self, payment_id, state, *, amount, currency, dispute_id=None):
+        ended = state in self._OUTCOMES
+        dispute = {
+            "dispute_id": dispute_id or f"PP-D-{self._id()[:6]}",
+            "disputed_transactions": [{"seller_transaction_id": payment_id}],
+            "dispute_amount": self._money(amount, currency),
+            "dispute_life_cycle_stage": "INQUIRY" if state == DisputeState.INQUIRY else "CHARGEBACK",
+            "status": "RESOLVED" if ended else "OPEN",
+        }
+        if ended:
+            dispute["dispute_outcome"] = {"outcome_code": self._OUTCOMES[state]}
+        self.disputes[dispute["dispute_id"]] = dispute
+        return self._event(f"CUSTOMER.DISPUTE.{'RESOLVED' if ended else 'CREATED'}", dispute)

@@ -18,18 +18,30 @@ A payment recovery engine. It detects failed or abandoned payments, picks a reco
 
 ```
 provider webhook or scan
-   -> verify signature, convert to one common event, drop duplicates
+   -> verify signature, convert to one common event, store it, answer
+   -> queue: drop duplicates, retry on errors
    -> score recoverability, find the cause
    -> pick the action with the best expected value
    -> safety gate --> blocked, or sent for human approval
-   -> act (link, email, retry)
-   -> confirmed payment event -> ledger
+   -> save the action, then do it (link, email, retry)
+   -> confirmed payment, refund or dispute -> double-entry ledger
+   -> daily comparison with the provider
 ```
 
 - **Scoring** uses logistic formulas with hand-set weights. It is not a trained model yet.
 - **The LLM** only writes the explanation, email draft and voice script. If it is missing or fails, recovery continues.
 - **Every state change** goes through a fixed state machine and is written to an audit log.
 - **A case is recovered** only after a confirmed payment, never because a link was sent.
+
+## Safe with money
+- **Nothing twice, nothing lost.** Webhooks and actions are queued in the database. An action is saved before the provider is called, and each call carries a key, so repeating it after a crash is harmless.
+- **The database prevents duplicates:** one case per order, payment or subscription, and no two changes to one case at the same moment.
+- **Double-entry ledger.** Payments, refunds and disputes are transactions that add up to zero. Refunds and lost disputes lower the recovered total.
+- **Disputes** hold the money, cancel open links and pause every case of that customer.
+- **Reconciliation** compares the ledger with the providers every day and reports differences. A person decides what to do.
+- **Work that keeps failing** appears in the console on the Ledger page, with a retry button.
+
+The tests stop the process before and after every database commit and check that the result is the same. See the [report](REPORT.md#tests).
 
 ## Payment providers
 
@@ -38,6 +50,7 @@ provider webhook or scan
 | Webhook check | HMAC signature | HMAC signature with a time limit | Verified by PayPal's API |
 | Recovery link | Payment link | Checkout Session, at most 24 hours | Invoice, does not expire |
 | Subscription retry | Razorpay retries by itself | Pays the open invoice | Captures the unpaid balance |
+| Customer paid a link for a subscription | Link is sent only after Razorpay stops charging | Invoice marked as paid | Unpaid balance set to 0 |
 
 Each provider is one adapter in [`providers/`](backend/app/providers) behind the same interface, so the pipelines contain no provider-specific code.
 
@@ -53,7 +66,9 @@ Checks run in [`safety_gate.py`](backend/app/services/safety_gate.py) before any
 - Action is allowed for the pipeline
 - Payment is not already captured
 - No dispute, and the customer has not opted out
-- At most 2 contacts per case, and none from 22:00 to 08:00 IST
+- At most 2 messages per case and 3 per customer in 24 hours, at least 4 hours apart
+- No messages from 22:00 to 08:00 in the customer's time zone; they are sent later
+- The provider has stopped charging by itself, where a link could make the customer pay twice
 - No second active payment link, and the amount is not more than what is owed
 - Subscription exists and is not paid, cancelled or expired
 - At most 3 attempts, and the case is under 72 hours old
@@ -97,6 +112,12 @@ API docs: http://localhost:8000/docs
 
 If your database was created before migrations were added, run `alembic stamp 0001` once, then `alembic upgrade head`.
 
+In demo mode the backend also does the background work. Otherwise run the Celery worker, which needs Redis, or set `WORKER_IN_APP=true`:
+
+```bash
+celery -A app.worker.celery_app worker -B
+```
+
 **Frontend** (Node 22). It expects the backend at http://localhost:8000; set `VITE_API_BASE_URL` in `frontend/.env` to change that.
 
 ```bash
@@ -114,7 +135,7 @@ cd backend
 python -m pytest
 ```
 
-The [CI workflow](.github/workflows/ci.yml) runs these, the migrations on PostgreSQL, and the frontend type check and build.
+The [CI workflow](.github/workflows/ci.yml) runs these on SQLite and PostgreSQL, the migrations on PostgreSQL, and the frontend type check and build.
 
 ## Main API routes
 
@@ -125,10 +146,13 @@ The [CI workflow](.github/workflows/ci.yml) runs these, the migrations on Postgr
 | `POST /cases/{id}/execute`, `/stop`, `/recheck` | Act on a case |
 | `GET /approvals`, `POST /approvals/{id}/approve`, `/reject` | Human approval |
 | `GET /decisions/{receipt_id}` | Decision explanation |
-| `GET /ledger`, `GET /audit` | Recovered payments and audit trail |
+| `GET /ledger`, `/ledger/balances`, `/ledger/transactions` | Recovered payments, account balances and every transaction |
+| `GET /reconciliation`, `POST /reconciliation` | Last comparison with the providers; run one now |
+| `GET /queue`, `POST /queue/{kind}/{id}/retry` | Waiting and failed work; try it again |
+| `GET /audit` | Audit trail |
 | `GET /metrics/summary`, `/metrics/pipelines` | Live totals |
 | `GET /metrics/evaluation`, `POST /evaluation/run` | Simulation results |
-| `POST /demo/...` | Simulate payments, orders and mandates (demo mode only) |
+| `POST /demo/...` | Simulate payments, orders, mandates, refunds and disputes (demo mode only) |
 
 There is no login yet, so do not expose the API publicly.
 
@@ -142,9 +166,9 @@ There is no login yet, so do not expose the API publicly.
 backend/app/
   api/          HTTP routes
   providers/    Razorpay, Stripe and PayPal adapters, and their simulators
-  ingestion/    webhooks, duplicates, locks
+  ingestion/    webhooks and their queue
   pipelines/    the three recovery flows
-  services/     safety gate, links, scoring value, LLM
+  services/     safety gate, actions, ledger, reconciliation, LLM
   ml/           recovery scoring
   evaluation/   simulation
   domain/       statuses, state machine, currencies

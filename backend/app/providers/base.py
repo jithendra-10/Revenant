@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from enum import Enum
 from typing import Any, Mapping
 
@@ -22,6 +22,10 @@ class EventKind(str, Enum):
     PAYMENT_CAPTURED = "PAYMENT_CAPTURED"
     SUBSCRIPTION_CHARGE_FAILED = "SUBSCRIPTION_CHARGE_FAILED"
     SUBSCRIPTION_CHARGED = "SUBSCRIPTION_CHARGED"
+    SUBSCRIPTION_STOPPED = "SUBSCRIPTION_STOPPED"  # the provider will not charge it again
+    REFUNDED = "REFUNDED"
+    REFUND_FAILED = "REFUND_FAILED"
+    DISPUTE = "DISPUTE"  # opened or changed; see dispute_state
     OTHER = "OTHER"  # authentic, but nothing for us to do
 
 
@@ -38,6 +42,20 @@ class SubscriptionStatus(str, Enum):
     PAUSED = "paused"
     CANCELLED = "cancelled"
     EXPIRED = "expired"
+
+
+class DisputeState(str, Enum):
+    INQUIRY = "INQUIRY"  # the bank or customer is asking; no money has moved
+    OPEN = "OPEN"  # the disputed money is taken or held back
+    WON = "WON"
+    LOST = "LOST"
+    CLOSED = "CLOSED"  # ended without a decision against us
+
+
+class LinkState(str, Enum):
+    CANCELLED = "cancelled"
+    PAID = "paid"  # too late to cancel
+    CLOSED = "closed"  # it had expired, or the provider does not know it
 
 
 @dataclass(frozen=True)
@@ -66,6 +84,19 @@ class PaymentEvent:
     failure: Failure = Failure()
     customer_email: str | None = None
     customer_phone: str | None = None
+    invoice_id: str | None = None  # the subscription invoice this charge is for
+    reference_id: str | None = None  # the refund or dispute itself
+    subscription_status: SubscriptionStatus | None = None
+    dispute_state: DisputeState | None = None
+
+    def to_json(self) -> dict:
+        return {key: value.value if isinstance(value, Enum) else value for key, value in asdict(self).items()}
+
+    @classmethod
+    def from_json(cls, data: dict) -> PaymentEvent:
+        enums = {"kind": EventKind, "subscription_status": SubscriptionStatus, "dispute_state": DisputeState}
+        fields = {key: enums[key](value) if key in enums and value else value for key, value in data.items()}
+        return cls(**{**fields, "failure": Failure(**fields["failure"])})
 
 
 @dataclass(frozen=True)
@@ -74,6 +105,7 @@ class PaymentRecord:
     status: PaymentStatus
     amount: int
     currency: str
+    refunded: int | None = 0  # None: partly refunded, but the provider does not say how much
     order_id: str | None = None
     method: str | None = None
     failure: Failure = Failure()
@@ -116,6 +148,20 @@ class RetryResult:
     reason: str | None = None
 
 
+@dataclass(frozen=True)
+class DisputeRecord:
+    id: str
+    state: DisputeState
+    amount: int
+
+
+@dataclass(frozen=True)
+class SettleResult:
+    # settled | already_settled | not_needed
+    status: str
+    reason: str | None = None
+
+
 class ProviderError(Exception):
     """The provider refused a request or could not be reached."""
 
@@ -131,6 +177,10 @@ class MalformedEventError(Exception):
 
 class PaymentProvider(ABC):
     name: str
+    max_link_seconds: int | None = None  # the longest a payment link can last
+    # False: the provider cannot be told that an invoice was paid another way.
+    # Then a link is safe only once the provider has stopped charging by itself.
+    can_settle_subscription = True
 
     def __init__(self, base_url: str, *, transport: httpx.BaseTransport | None = None, **client_options: Any):
         self._http = httpx.Client(base_url=base_url, timeout=15.0, transport=transport, **client_options)
@@ -163,7 +213,19 @@ class PaymentProvider(ABC):
         """Some providers report a failed subscription charge twice: as a
         payment and as a subscription. The payment copy must be ignored."""
 
-    # --- writes -------------------------------------------------------------
+    @abstractmethod
+    def fetch_link_payment(self, link_id: str) -> PaymentRecord | None:
+        """The payment made through one of our links, if there is one."""
+
+    @abstractmethod
+    def fetch_disputes(self, payment_id: str) -> list[DisputeRecord]: ...
+
+    def charged_payment_id(self, payment_id: str | None) -> str | None:
+        """The payment behind a subscription charge event, by the id that
+        refunds and disputes will use. None if no money moved."""
+        return payment_id
+
+    # --- writes: safe to repeat with the same idempotency_key ----------------
 
     @abstractmethod
     def create_order(self, *, amount: int, currency: str, reference: str) -> OrderRecord: ...
@@ -177,6 +239,16 @@ class PaymentProvider(ABC):
     @abstractmethod
     def retry_subscription(self, subscription_id: str, *, max_amount: int, idempotency_key: str) -> RetryResult:
         """Charge the failed amount again, but never more than max_amount."""
+
+    @abstractmethod
+    def cancel_payment_link(self, link_id: str) -> LinkState: ...
+
+    @abstractmethod
+    def settle_subscription(
+        self, subscription_id: str, *, invoice_id: str | None, amount: int, currency: str, idempotency_key: str
+    ) -> SettleResult:
+        """The customer paid `amount` through our link, so the provider must
+        not collect it again."""
 
     # --- shared by the adapters ---------------------------------------------
 

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CaseDetail, CLOSED_STATUSES, RECOVERED_STATUSES } from '../../types';
+import { CaseDetail, CLOSED_STATUSES, LedgerEntry, RECOVERED_STATUSES } from '../../types';
 import { formatMoney, formatDateTime, formatLabel, formatPercent, formatRelativeTime, PROVIDER_LABELS } from '../../lib/formatters';
 import { StatusBadge, PipelineBadge } from '../common/StatusBadge';
 import { SafetyGateList } from '../common/SafetyGateList';
@@ -8,11 +8,15 @@ import { CheckCircle2, ExternalLink, Layers, Mail, Send, ShieldCheck, X } from '
 interface CaseIntelligenceModalProps {
   caseId: string;
   detail: CaseDetail | null;
+  /** The recovered payment, if there is one. */
+  payment: LedgerEntry | null;
   demoMode: boolean;
   onClose: () => void;
   onExecute: (caseId: string) => Promise<void>;
   onReview: (caseId: string) => void;
   onSimulatePayment: (caseId: string) => Promise<void>;
+  onSimulateRefund: (caseId: string, half: boolean) => Promise<void>;
+  onSimulateDispute: (caseId: string, state: 'OPEN' | 'WON' | 'LOST') => Promise<void>;
   onRecheck: (caseId: string) => Promise<void>;
   onStop: (caseId: string) => Promise<void>;
 }
@@ -39,11 +43,14 @@ const Facts: React.FC<{ title: string; items: Array<[string, string]> }> = ({ ti
 export const CaseIntelligenceModal: React.FC<CaseIntelligenceModalProps> = ({
   caseId,
   detail,
+  payment,
   demoMode,
   onClose,
   onExecute,
   onReview,
   onSimulatePayment,
+  onSimulateRefund,
+  onSimulateDispute,
   onRecheck,
   onStop,
 }) => {
@@ -136,6 +143,11 @@ export const CaseIntelligenceModal: React.FC<CaseIntelligenceModalProps> = ({
                 <span className="flex items-center gap-2 text-xs text-emerald-300 font-semibold">
                   <CheckCircle2 className="w-3.5 h-3.5" />
                   {detail.demo_data ? 'Recovered (simulated payment)' : 'Recovered'}
+                  {payment && payment.money_state !== 'KEPT' && (
+                    <span className="text-amber-300">
+                      {formatLabel(payment.money_state)}: {formatMoney(payment.net_amount, payment.currency)} left
+                    </span>
+                  )}
                 </span>
               )}
             </div>
@@ -173,6 +185,19 @@ export const CaseIntelligenceModal: React.FC<CaseIntelligenceModalProps> = ({
                   Simulate customer payment
                 </button>
               )}
+              {demoMode && payment && payment.net_amount > 0 && (
+                <>
+                  <button disabled={busy} onClick={() => act((id) => onSimulateRefund(id, true))} className={QUIET_BUTTON}>Simulate half refund</button>
+                  <button disabled={busy} onClick={() => act((id) => onSimulateRefund(id, false))} className={QUIET_BUTTON}>Simulate full refund</button>
+                  <button disabled={busy} onClick={() => act((id) => onSimulateDispute(id, 'OPEN'))} className={QUIET_BUTTON}>Simulate dispute</button>
+                </>
+              )}
+              {demoMode && payment?.money_state === 'DISPUTED' && (
+                <>
+                  <button disabled={busy} onClick={() => act((id) => onSimulateDispute(id, 'WON'))} className={QUIET_BUTTON}>Win dispute</button>
+                  <button disabled={busy} onClick={() => act((id) => onSimulateDispute(id, 'LOST'))} className={QUIET_BUTTON}>Lose dispute</button>
+                </>
+              )}
               <button onClick={onClose} className={QUIET_BUTTON}>Close</button>
             </div>
           </div>
@@ -198,6 +223,7 @@ const DecisionTab: React.FC<{ detail: CaseDetail }> = ({ detail }) => {
             ['Reference', refs.payment_id ?? refs.subscription_id ?? refs.order_id ?? '—'],
             ['Customer', detail.customer.masked_email ?? detail.customer.masked_phone ?? '—'],
             ['Contacted', `${detail.contact_count} of ${detail.max_contacts} times`],
+            ['Dispute', detail.customer.disputed ? 'Yes: recovery is paused' : 'None'],
           ]}
         />
         <Facts

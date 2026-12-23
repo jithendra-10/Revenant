@@ -9,16 +9,14 @@ import logging
 
 from sqlalchemy.orm import Session
 
-from app.config import get_settings
 from app.db.models import RecoveryCase
-from app.db.repositories import create_case, find_open_mandate_case, record_audit, transition_case
-from app.domain.enums import ActionType, AuditEventType, CaseStatus, PipelineType
+from app.db.repositories import find_open_mandate_case, record_audit, transition_case
+from app.domain.enums import AuditEventType, CaseStatus, PipelineType
 from app.ml import pipeline_c_model
 from app.ml.features import build_pipeline_c_features
 from app.pipelines import base as pipeline_base
-from app.providers.base import PaymentEvent
+from app.providers.base import PaymentEvent, SubscriptionStatus
 from app.providers.registry import get_provider
-from app.services import mandate_retry, payment_links, safety_gate
 from app.services import root_cause as root_cause_service
 from app.services.enrichment import enrich_mandate_failure
 from app.services.next_best_action import select_next_best_action
@@ -42,10 +40,11 @@ def handle_subscription_charge_failed(db: Session, event: PaymentEvent) -> Recov
         subscription = get_provider(event.provider).fetch_subscription(event.subscription_id)
         failure = subscription.failure if subscription else failure
 
-    case = create_case(
+    case = pipeline_base.open_case(
         db,
+        dedupe_key=f"{event.provider}:subscription:{event.subscription_id}",  # freed when the case closes
+        invoice_id=event.invoice_id,
         pipeline=PipelineType.MANDATE_FAILURE.value,
-        status=CaseStatus.DETECTED.value,
         provider=event.provider,
         subscription_id=event.subscription_id,
         amount=event.amount,
@@ -126,6 +125,7 @@ def run_diagnosis(db: Session, case: RecoveryCase) -> RecoveryCase:
         recoverability_score=recoverability.score,
         outstanding_amount=case.amount,
         currency=case.currency,
+        can_retry=not subscription or subscription.status != SubscriptionStatus.HALTED,
     )
     case.recommended_action = nba.recommended_action.value
     case.expected_net_value = nba.expected_net_value
@@ -140,77 +140,5 @@ def run_diagnosis(db: Session, case: RecoveryCase) -> RecoveryCase:
     transition_case(db, case, CaseStatus.ACTION_PROPOSED)
     db.flush()
 
-    pipeline_base.generate_receipt_best_effort(db, case)
-    execute_case(db, case)
+    pipeline_base.execute_with_receipt(db, case)
     return case
-
-
-def execute_case(db: Session, case: RecoveryCase, *, actor: str = "system") -> dict:
-    settings = get_settings()
-    provider = get_provider(case.provider)
-
-    if not case.recommended_action:
-        return {"status": "no_action_proposed"}
-    action = ActionType(case.recommended_action)
-
-    def _run() -> dict:
-        already_approved = case.status == CaseStatus.ACTION_APPROVED.value
-        result = safety_gate.evaluate(
-            case, action, provider=provider, settings=settings, already_approved=already_approved
-        )
-
-        if not result.allowed:
-            return pipeline_base.handle_gate_block(db, case, result)
-
-        record_audit(
-            db, case_id=case.id, event_type=AuditEventType.SAFETY_GATE_PASSED, metadata={"checks": result.checks}
-        )
-        return _dispatch_action(db, case, action, provider=provider, settings=settings, actor=actor)
-
-    return pipeline_base.with_execution_lock(case.id, _run)
-
-
-def _dispatch_action(db: Session, case: RecoveryCase, action: ActionType, *, provider, settings, actor: str) -> dict:
-    case.attempt_count += 1
-
-    if action == ActionType.RETRY_MANDATE:
-        retry_result = mandate_retry.retry_mandate(db, case, provider=provider)
-        email_result = None
-        if case.customer_email:
-            email_result = pipeline_base.gated_send_email(db, case, link=None, provider=provider, settings=settings)
-
-        record_audit(
-            db, case_id=case.id, event_type=AuditEventType.ACTION_EXECUTED, actor=actor, metadata={"action": action.value}
-        )
-        transition_case(db, case, CaseStatus.ACTION_EXECUTED, actor=actor)
-        transition_case(db, case, CaseStatus.PAYMENT_PENDING, actor=actor)
-        db.flush()
-        return {"status": "executed", "action": action.value, "retry": retry_result, "email": email_result}
-
-    if action == ActionType.CREATE_PAYMENT_LINK:
-        link = payment_links.create_recovery_link(db, case, provider=provider, settings=settings)
-        email_result = pipeline_base.gated_send_email(
-            db, case, link=link, provider=provider, settings=settings
-        )
-
-        record_audit(
-            db,
-            case_id=case.id,
-            event_type=AuditEventType.ACTION_EXECUTED,
-            actor=actor,
-            metadata={"action": action.value, "link_id": link.id},
-        )
-        transition_case(db, case, CaseStatus.ACTION_EXECUTED, actor=actor)
-        transition_case(db, case, CaseStatus.PAYMENT_PENDING, actor=actor)
-        db.flush()
-        return {"status": "executed", "action": action.value, "payment_link": {"id": link.id, "url": link.url}, "email": email_result}
-
-    if action == ActionType.ROUTE_TO_SUPPORT:
-        record_audit(
-            db, case_id=case.id, event_type=AuditEventType.ACTION_EXECUTED, actor=actor, metadata={"action": action.value}
-        )
-        transition_case(db, case, CaseStatus.ESCALATED, actor=actor, metadata={"reason": "routed_to_support"})
-        db.flush()
-        return {"status": "escalated", "action": action.value}
-
-    return {"status": "unhandled_action", "action": action.value}

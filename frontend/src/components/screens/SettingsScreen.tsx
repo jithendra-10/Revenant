@@ -15,9 +15,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ settings }) => {
     ['Contacts per case', String(settings.max_contacts_per_case), 'MAX_CONTACTS_PER_CASE'],
     ['Attempts per case', String(settings.max_case_attempts), 'MAX_CASE_ATTEMPTS'],
     ['Oldest case to act on', `${settings.case_max_age_hours} hours`, 'CASE_MAX_AGE_HOURS'],
-    ['No messages between', `${settings.quiet_hours_start} and ${settings.quiet_hours_end} IST`, 'QUIET_HOURS_START, QUIET_HOURS_END'],
+    ['No messages between', `${settings.quiet_hours_start} and ${settings.quiet_hours_end}, customer's local time`, 'QUIET_HOURS_START, QUIET_HOURS_END'],
     ['Payment link expires after', `${settings.default_link_expiry_hours} hours`, 'DEFAULT_LINK_EXPIRY_HOURS'],
-    ['Contacts per customer in 24 hours (not enforced yet)', String(settings.max_contacts_per_customer_24h), 'MAX_CONTACTS_PER_CUSTOMER_24H'],
+    ['Local time if the customer\'s country is not known', settings.default_timezone, 'DEFAULT_TIMEZONE'],
+    ['Contacts per customer in 24 hours', String(settings.max_contacts_per_customer_24h), 'MAX_CONTACTS_PER_CUSTOMER_24H'],
+    ['Pause between two messages to one customer', `${settings.contact_cooldown_minutes} minutes`, 'CONTACT_COOLDOWN_MINUTES'],
     [
       'Payment providers',
       `${settings.providers.map((p) => PROVIDER_LABELS[p]).join(', ') || 'None'}${settings.demo_mode ? ' (simulated)' : ''}`,

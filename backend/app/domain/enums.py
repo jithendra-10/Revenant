@@ -45,6 +45,12 @@ TERMINAL_STATUSES = {
 ACTIONABLE_STATUSES = {CaseStatus.ACTION_PROPOSED, CaseStatus.ACTION_APPROVED}
 
 
+OPEN_STATUSES = set(CaseStatus) - TERMINAL_STATUSES
+
+# An action has been decided and is being carried out, or its result is awaited.
+IN_PROGRESS_STATUSES = {CaseStatus.ACTION_EXECUTED, CaseStatus.PAYMENT_PENDING}
+
+
 class ActionType(str, Enum):
     WAIT_AND_RECHECK = "WAIT_AND_RECHECK"
     CREATE_PAYMENT_LINK = "CREATE_PAYMENT_LINK"
@@ -56,6 +62,11 @@ class ActionType(str, Enum):
     REQUEST_HUMAN_APPROVAL = "REQUEST_HUMAN_APPROVAL"
     SUPPRESS_ACTION = "SUPPRESS_ACTION"
     STOP_RECOVERY = "STOP_RECOVERY"
+    # Follow-up work the system queues for itself. Never proposed for a case.
+    CANCEL_PAYMENT_LINK = "CANCEL_PAYMENT_LINK"
+    SETTLE_SUBSCRIPTION = "SETTLE_SUBSCRIPTION"
+    RESUME_CASE = "RESUME_CASE"
+    GENERATE_RECEIPT = "GENERATE_RECEIPT"
 
 
 # Which actions are valid for which pipeline (spec section 14 / action catalogue).
@@ -125,6 +136,9 @@ class BlockReason(str, Enum):
     CASE_EXPIRED = "CASE_EXPIRED"
     ACTION_PIPELINE_MISMATCH = "ACTION_PIPELINE_MISMATCH"
     SUBSCRIPTION_INELIGIBLE = "SUBSCRIPTION_INELIGIBLE"
+    PROVIDER_STILL_RETRYING = "PROVIDER_STILL_RETRYING"
+    CUSTOMER_CONTACT_LIMIT = "CUSTOMER_CONTACT_LIMIT"
+    CONTACT_COOLDOWN = "CONTACT_COOLDOWN"
 
 
 class ReceiptStatus(str, Enum):
@@ -160,6 +174,41 @@ class AuditEventType(str, Enum):
     ILLEGAL_TRANSITION = "ILLEGAL_TRANSITION"
     RECEIPT_GENERATED = "RECEIPT_GENERATED"
     RECEIPT_GENERATION_FAILED = "RECEIPT_GENERATION_FAILED"
+    MESSAGE_DELAYED = "MESSAGE_DELAYED"
+    ACTION_CANCELLED = "ACTION_CANCELLED"
+    ACTION_FAILED = "ACTION_FAILED"
+    EVENT_FAILED = "EVENT_FAILED"
+    LINK_CLOSED = "LINK_CLOSED"
+    SUBSCRIPTION_SETTLED = "SUBSCRIPTION_SETTLED"
+    PROVIDER_STOPPED_RETRYING = "PROVIDER_STOPPED_RETRYING"
+    EXTRA_PAYMENT = "EXTRA_PAYMENT"
+    PAYMENT_REFUNDED = "PAYMENT_REFUNDED"
+    REFUND_FAILED = "REFUND_FAILED"
+    DISPUTE_UPDATED = "DISPUTE_UPDATED"
+    RECOVERY_PAUSED = "RECOVERY_PAUSED"
+    RECOVERY_UNPAUSED = "RECOVERY_UNPAUSED"
+
+
+class WorkStatus(str, Enum):
+    """Queue states shared by events and actions. A finished action has its own
+    word instead of DONE, such as "sent" or "created"."""
+
+    PENDING = "pending"
+    RUNNING = "running"
+    DONE = "done"
+    CANCELLED = "cancelled"  # no longer needed, or no longer allowed
+    FAILED = "failed"  # given up; a person must look
+
+
+class Account(str, Enum):
+    """The accounts of the double-entry ledger."""
+
+    PROVIDER_BALANCE = "PROVIDER_BALANCE"  # money the provider holds for us
+    RECOVERED_PAYMENTS = "RECOVERED_PAYMENTS"
+    REFUNDS = "REFUNDS"
+    HELD_IN_DISPUTE = "HELD_IN_DISPUTE"
+    CHARGEBACK_LOSSES = "CHARGEBACK_LOSSES"
+    OWED_TO_CUSTOMERS = "OWED_TO_CUSTOMERS"  # paid twice, so it must go back
 
 
 class NotificationChannel(str, Enum):

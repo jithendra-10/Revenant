@@ -3,10 +3,13 @@ signed webhooks to /webhooks/{provider}, so nothing here is provider-specific.
 """
 import dataclasses
 import json
+from datetime import timedelta
 
 import pytest
 
 from app.config import get_settings
+from app.db.models import utcnow
+from app.ingestion.events import process_due_events
 from app.providers.registry import PROVIDER_NAMES, get_provider, get_simulator
 from app.providers.simulated import SimulatedFailure, Webhook
 
@@ -35,7 +38,12 @@ def small(sim):
 def send(client, name: str, webhook: Webhook, *, expect: int = 200) -> dict:
     response = client.post(f"/webhooks/{name}", content=webhook.body, headers=dict(webhook.headers))
     assert response.status_code == expect, response.text
-    return response.json().get("data") or response.json()["error"]
+    data = response.json().get("data") or response.json()["error"]
+    if data.get("status") == "accepted":
+        # The answer goes out before the work is done; the test client then
+        # runs the background task before it returns.
+        data["case_id"] = client.get(f"/events/{data['queue_id']}").json()["data"]["case_id"]
+    return data
 
 
 def case_of(client, case_id: str) -> dict:
@@ -228,15 +236,21 @@ def test_demo_payment_works_on_every_case(client, name, sim):
         assert case_of(client, case_id)["status"] in {"RECOVERED", "MANDATE_RECOVERED"}
 
 
-def test_provider_outage_is_retryable(client, name, sim, small, monkeypatch):
-    """A failed call must not mark the event as done."""
+def test_provider_outage_loses_no_event(client, name, sim, small, monkeypatch, db_session):
     webhook = sim.fail_payment(OTP, **small)
     with monkeypatch.context() as outage:
         outage.setattr(type(sim), "_answer", lambda *_: (503, {}))
         response = client.post(f"/webhooks/{name}", content=webhook.body, headers=dict(webhook.headers))
-        assert response.status_code in {500, 502}
-    assert send(client, name, webhook)["status"] == "accepted"
-    assert len(all_cases(client)) == 1
+        # PayPal itself has to check the signature, so there the sender must try again.
+        assert response.status_code == (502 if name == "paypal" else 200)
+    assert all_cases(client) == []
+
+    if name == "paypal":
+        send(client, name, webhook)
+    process_due_events(db_session, now=utcnow() + timedelta(hours=1))
+    [case] = all_cases(client)
+    assert case["status"] == "PAYMENT_PENDING"
+    assert len(sim.links) == 1
 
 
 def test_provider_without_keys_is_not_available(client, name, monkeypatch):

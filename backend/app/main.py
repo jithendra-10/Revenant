@@ -1,18 +1,36 @@
 """FastAPI application entrypoint."""
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api import approvals, audit, cases, decisions, demo, evaluation, health, ledger, metrics, settings as settings_api
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm.exc import StaleDataError
+
+from app.api import approvals, audit, cases, decisions, demo, evaluation, health, ledger, metrics, work
+from app.api import settings as settings_api
 from app.config import get_settings
 from app.domain.state_machine import IllegalTransitionError
 from app.ingestion import webhook_router
 from app.providers.base import ProviderError
 from app.providers.registry import UnknownProviderError
+from app.services.maintenance import BackgroundWorker
 
 settings = get_settings()
 
-app = FastAPI(title="Revenant", version="1.0.0")
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    worker = BackgroundWorker() if settings.runs_worker_in_app else None
+    if worker:
+        worker.start()
+    yield
+    if worker:
+        worker.stop()
+
+
+app = FastAPI(title="Revenant", version="1.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -30,6 +48,14 @@ def illegal_transition_handler(_: Request, exc: IllegalTransitionError) -> JSONR
     return JSONResponse(
         status_code=409, content={"detail": {"error": {"code": "ILLEGAL_TRANSITION", "message": str(exc)}}}
     )
+
+
+@app.exception_handler(StaleDataError)
+@app.exception_handler(IntegrityError)
+def conflict_handler(_: Request, exc: Exception) -> JSONResponse:
+    """Someone else changed the same case a moment earlier. Nothing was saved."""
+    message = "The case was changed at the same moment. Load it again and retry."
+    return JSONResponse(status_code=409, content={"detail": {"error": {"code": "CONFLICT", "message": message}}})
 
 
 @app.exception_handler(UnknownProviderError)
@@ -52,6 +78,7 @@ app.include_router(webhook_router.router)
 app.include_router(cases.router)
 app.include_router(decisions.router)
 app.include_router(ledger.router)
+app.include_router(work.router)
 app.include_router(audit.router)
 app.include_router(demo.router)
 app.include_router(approvals.router)

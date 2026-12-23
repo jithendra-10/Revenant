@@ -8,21 +8,24 @@ demo_data=true. With DEMO_MODE off these endpoints answer 404.
 """
 import json
 import uuid
+from datetime import timezone
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.common import api_error, get_case_or_404
+from app.db.models import Dispute, EventStore, LedgerTransaction, RecoveryCase
 from app.db.repositories import create_tracked_order
 from app.db.session import get_db
-from app.domain.enums import ActionType, CaseStatus
+from app.domain.enums import ActionType, CaseStatus, PipelineType
 from app.domain.money import from_inr_paise
-from app.ingestion.webhook_router import process_verified_event
-from app.pipelines import checkout_abandonment
-from app.providers.base import EventKind, PaymentEvent
+from app.ingestion.events import describe, process_event, receive_event
+from app.providers.base import DisputeState, EventKind, PaymentEvent
 from app.providers.registry import get_provider, get_simulator
-from app.providers.simulated import SimulatedFailure, SimulatedProvider, Webhook
+from app.providers.simulated import LinkClosedError, SimulatedFailure, SimulatedProvider, Webhook
+from app.services import books, maintenance
 
 router = APIRouter(prefix="/demo", tags=["demo"])
 
@@ -45,8 +48,22 @@ def _deliver(db: Session, provider_name: str, webhook: Webhook) -> dict:
     if not provider.verify_webhook(webhook.body, webhook.headers):
         raise RuntimeError(f"The simulated {provider_name} webhook failed its own signature check")
     event = provider.parse_event(webhook.body, webhook.headers)
-    result = process_verified_event(db, event, payload=json.loads(webhook.body))
-    return {"data": result, "meta": {"demo_data": True}}
+    # Processed before answering, unlike a real webhook, so that the caller
+    # gets the case at once.
+    return _process(db, event, payload=json.loads(webhook.body))
+
+
+def _process(db: Session, event: PaymentEvent, *, payload: dict) -> dict:
+    stored, is_new = receive_event(db, event, payload=payload)
+    stored_id = stored.id
+    process_event(db, stored_id)
+    stored = db.get(EventStore, stored_id, populate_existing=True)
+    return {"data": describe(stored, is_new=is_new), "meta": {"demo_data": True}}
+
+
+def _new_customer() -> str:
+    """Another person each time: one customer only gets a few messages a day."""
+    return f"demo.{uuid.uuid4().hex[:8]}@example.com"
 
 
 class ReplayPaymentFailedRequest(DemoRequest):
@@ -57,7 +74,7 @@ class ReplayPaymentFailedRequest(DemoRequest):
     error_source: str | None = None
     error_step: str | None = None
     error_reason: str = "otp_not_completed"
-    customer_email: str | None = "demo.customer@example.com"
+    customer_email: str | None = Field(default_factory=_new_customer)
     customer_phone: str | None = "+919999999999"
 
 
@@ -104,9 +121,73 @@ def simulate_case_payment(case_id: str, db: Session = Depends(get_db)):
     if case.recommended_action == ActionType.RETRY_MANDATE.value:
         webhook = simulator.charge_subscription(case.subscription_id, **money)
     elif case.active_payment_link_id:
-        webhook = simulator.pay_link(case.active_payment_link_id, **money, case_id=case.id)
+        try:
+            webhook = simulator.pay_link(case.active_payment_link_id, **money, case_id=case.id)
+        except LinkClosedError as exc:
+            raise api_error(409, "LINK_CLOSED", f"The payment link is {exc}") from exc
     else:
         webhook = simulator.pay(**money, payment_id=case.payment_id, order_id=case.order_id, case_id=case.id)
+    return _deliver(db, case.provider, webhook)
+
+
+def _recovered_payment(db: Session, case: RecoveryCase) -> LedgerTransaction:
+    payment = db.scalar(
+        select(LedgerTransaction).where(
+            LedgerTransaction.case_id == case.id, LedgerTransaction.kind == books.PAYMENT
+        )
+    )
+    if payment is None:
+        raise api_error(409, "NOT_PAID", "Nothing was paid for this case yet")
+    if payment.created_at.replace(tzinfo=timezone.utc).timestamp() < get_simulator(case.provider).started_at:
+        raise api_error(409, "FORGOTTEN", "The simulated provider was restarted and no longer has this payment")
+    return payment
+
+
+class RefundRequest(BaseModel):
+    amount: int | None = None  # smallest unit; default: all that is left
+
+
+@router.post("/cases/{case_id}/refund")
+def simulate_refund(case_id: str, body: RefundRequest = RefundRequest(), db: Session = Depends(get_db)):
+    """The merchant gives a recovered payment back, fully or partly."""
+    case = get_case_or_404(db, case_id)
+    payment = _recovered_payment(db, case)
+    left = books.balance_of(db, case.provider, payment.payment_id)
+    amount = body.amount or left
+    if not 0 < amount <= left:
+        raise api_error(409, "NOTHING_TO_REFUND", "That is more than what is left of this payment")
+    webhook = get_simulator(case.provider).refund(payment.payment_id, amount=amount, currency=payment.currency)
+    return _deliver(db, case.provider, webhook)
+
+
+class DisputeRequest(BaseModel):
+    state: DisputeState = DisputeState.OPEN
+
+
+@router.post("/cases/{case_id}/dispute")
+def simulate_dispute(case_id: str, body: DisputeRequest = DisputeRequest(), db: Session = Depends(get_db)):
+    """The customer disputes a recovered payment. Send WON, LOST or CLOSED
+    afterwards to end that dispute."""
+    case = get_case_or_404(db, case_id)
+    payment = _recovered_payment(db, case)
+    current = db.scalar(
+        select(Dispute).where(
+            Dispute.case_id == case.id, Dispute.state.in_([DisputeState.OPEN.value, DisputeState.INQUIRY.value])
+        )
+    )
+    starts = body.state in {DisputeState.OPEN, DisputeState.INQUIRY}
+    if not starts and current is None:
+        raise api_error(409, "NO_DISPUTE", "This case has no open dispute")
+    amount = current.amount if current else books.balance_of(db, case.provider, payment.payment_id)
+    if amount <= 0:
+        raise api_error(409, "NOTHING_TO_DISPUTE", "All of this payment was already given back")
+    webhook = get_simulator(case.provider).dispute(
+        payment.payment_id,
+        body.state,
+        amount=amount,
+        currency=payment.currency,
+        dispute_id=current.dispute_id if current else None,
+    )
     return _deliver(db, case.provider, webhook)
 
 
@@ -122,14 +203,11 @@ def replay_duplicate(body: DuplicateWebhookRequest, db: Session = Depends(get_db
     event = PaymentEvent(
         provider=body.provider, event_id=body.event_id, event_type=body.event_type, kind=EventKind.OTHER
     )
-    return {
-        "data": process_verified_event(db, event, payload={}),
-        "meta": {"demo_data": True, "note": "Sends an event id again to show that it is ignored"},
-    }
+    return _process(db, event, payload={})
 
 
 class CreateOrderRequest(DemoRequest):
-    customer_email: str | None = "demo.abandoned@example.com"
+    customer_email: str | None = Field(default_factory=_new_customer)
     customer_phone: str | None = None
 
 
@@ -170,13 +248,12 @@ def run_scanner(body: RunScannerRequest, db: Session = Depends(get_db)):
     else:
         min_age_minutes, max_age_minutes = 30, 90
 
-    result = checkout_abandonment.run_scan_and_expire(
+    result = maintenance.scan_and_close(
         db,
         min_age_minutes=min_age_minutes,
         max_age_minutes=max_age_minutes,
-        expire_after_hours=body.expire_after_hours if body.expire_after_hours is not None else 2.0,
+        expire_after_hours=body.expire_after_hours,
     )
-    db.commit()
     return {"data": result, "meta": {"demo_data": True}}
 
 
@@ -186,23 +263,44 @@ class MandateFailedRequest(DemoRequest):
     subscription_status: str | None = None  # default: a charge failed and may be retried
     error_code: str | None = None
     error_reason: str = "expired_card"
-    customer_email: str | None = "demo.subscriber@example.com"
+    customer_email: str | None = Field(default_factory=_new_customer)
     customer_phone: str | None = "+919999999999"
 
 
 @router.post("/mandates/fail")
 def replay_mandate_failed(body: MandateFailedRequest, db: Session = Depends(get_db)):
     simulator = get_simulator(body.provider)
+    status = body.subscription_status
+    if status is None and body.provider == "razorpay" and body.error_reason == "expired_card":
+        # Razorpay keeps retrying by itself for some days. Show the moment after
+        # that, when Revenant may step in.
+        status = "halted"
     webhook = simulator.fail_subscription(
         SimulatedFailure(body.error_reason, body.error_code),
         **_money(body, simulator, 500000),
         subscription_id=body.subscription_id,
-        status=body.subscription_status,
+        status=status,
         method=body.payment_method,
         email=body.customer_email,
         phone=body.customer_phone,
     )
     return _deliver(db, body.provider, webhook)
+
+
+class StopMandateRequest(BaseModel):
+    cancelled: bool = False
+
+
+@router.post("/cases/{case_id}/stop_subscription")
+def simulate_subscription_stopped(
+    case_id: str, body: StopMandateRequest = StopMandateRequest(), db: Session = Depends(get_db)
+):
+    """The provider gives up charging, or the customer cancels the subscription."""
+    case = get_case_or_404(db, case_id)
+    if case.pipeline != PipelineType.MANDATE_FAILURE.value:
+        raise api_error(409, "NO_SUBSCRIPTION", "This case is not about a subscription")
+    webhook = get_simulator(case.provider).stop_subscription(case.subscription_id, cancelled=body.cancelled)
+    return _deliver(db, case.provider, webhook)
 
 
 class MandateRetrySuccessRequest(DemoRequest):

@@ -61,7 +61,8 @@ def classify(*, failure_code: str | None, failure_reason: str | None, failure_st
 # Pipeline C: subscription/administrative status always wins over the
 # failure-text rules below -- a paused/cancelled subscription is an
 # administrative matter regardless of why the last charge failed.
-_MANDATE_INELIGIBLE_STATUSES = {"paused", "halted", "cancelled", "expired"}
+# A halted one is not: the provider only gave up on charging it.
+_MANDATE_INELIGIBLE_STATUSES = {"paused", "cancelled", "expired"}
 
 _MANDATE_RULES: list[tuple[str, RootCauseC]] = [
     ("expired", RootCauseC.EXPIRED_CARD_MANDATE),

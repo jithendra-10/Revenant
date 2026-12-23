@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2, X } from 'lucide-react';
 import {
   AuditEvent,
   CaseDetail,
+  CurrencyBalance,
   DemoScenario,
   EvaluationMetrics,
   KPISummary,
@@ -11,9 +12,11 @@ import {
   PipelineSummary,
   PolicySettings,
   ProviderName,
+  ReconciliationRun,
   RecoveryCase,
+  WorkItem,
 } from './types';
-import { apiClient, ApiError } from './services/apiClient';
+import { apiClient, ApiError, minorUnits } from './services/apiClient';
 import { formatDateTime, formatLabel } from './lib/formatters';
 
 import { Sidebar } from './components/layout/Sidebar';
@@ -26,6 +29,7 @@ import { RecoveryQueueScreen } from './components/screens/RecoveryQueueScreen';
 import { CaseIntelligenceModal } from './components/screens/CaseIntelligenceModal';
 import { ApprovalCenterScreen } from './components/screens/ApprovalCenterScreen';
 import { RecoveryLedgerScreen } from './components/screens/RecoveryLedgerScreen';
+import { BooksPanel } from './components/screens/BooksPanel';
 import { AnalyticsScreen } from './components/screens/AnalyticsScreen';
 import { DecisionReceiptScreen } from './components/screens/DecisionReceiptScreen';
 import { AuditLogScreen } from './components/screens/AuditLogScreen';
@@ -37,6 +41,9 @@ interface AppData {
   pipelines: PipelineSummary[];
   cases: RecoveryCase[];
   ledger: LedgerEntry[];
+  balances: CurrencyBalance[];
+  reconciliation: ReconciliationRun | null;
+  queue: WorkItem[];
   audit: AuditEvent[];
   evaluation: EvaluationMetrics;
   settings: PolicySettings;
@@ -73,17 +80,23 @@ export default function App() {
 
   const loadData = useCallback(async () => {
     try {
-      const [metrics, pipelines, cases, ledger, audit, evaluation, settings] = await Promise.all([
+      const [metrics, pipelines, cases, ledger, balances, reconciliation, queue, audit, evaluation, settings] = await Promise.all([
         apiClient.getSummary(),
         apiClient.getPipelines(),
         apiClient.getCases(),
         apiClient.getLedger(),
+        apiClient.getBalances(),
+        apiClient.getReconciliation(),
+        apiClient.getQueue(),
         apiClient.getAudit(),
         apiClient.getEvaluation(),
         apiClient.getSettings(),
         loadDetail(),
       ]);
-      setData({ metrics, pipelines, cases, ledger, audit, evaluation, settings, loadedAt: new Date().toISOString() });
+      setData({
+        metrics, pipelines, cases, ledger, balances, reconciliation, queue, audit, evaluation, settings,
+        loadedAt: new Date().toISOString(),
+      });
       setLoadError(null);
     } catch (err) {
       setLoadError(messageOf(err));
@@ -144,13 +157,49 @@ export default function App() {
     run(async () => {
       const blocked = await apiClient.execute(caseId);
       if (blocked) throw new Error(`Safety gate blocked the action: ${formatLabel(blocked)}.`);
-      return 'Action carried out.';
+      return 'Action started.';
     });
 
   const simulatePayment = (caseId: string) =>
     run(async () => {
       await apiClient.simulatePayment(caseId);
       return 'Simulated payment received. The case is recovered.';
+    });
+
+  const ledgerEntryOf = (caseId: string) => data?.ledger.find((entry) => entry.case_id === caseId) ?? null;
+
+  const simulateRefund = (caseId: string, half: boolean) =>
+    run(async () => {
+      const entry = ledgerEntryOf(caseId);
+      await apiClient.simulateRefund(
+        caseId,
+        half && entry ? Math.max(Math.floor(minorUnits(entry.net_amount) / 2), 1) : undefined,
+      );
+      return 'Simulated refund booked. The recovered total went down.';
+    });
+
+  const DISPUTE_RESULTS = {
+    OPEN: 'Dispute opened. The money is held, and recovery is paused for this customer.',
+    WON: 'Dispute won. The money is back.',
+    LOST: 'Dispute lost. The recovery is reversed.',
+  };
+  const simulateDispute = (caseId: string, state: keyof typeof DISPUTE_RESULTS) =>
+    run(async () => {
+      await apiClient.simulateDispute(caseId, state);
+      return DISPUTE_RESULTS[state];
+    });
+
+  const reconcile = () =>
+    run(async () => {
+      const result = await apiClient.runReconciliation();
+      return result.issues.length ? `${result.issues.length} differences found.` : 'No differences found.';
+    });
+
+  const retryWork = (item: WorkItem) =>
+    run(async () => {
+      const result = await apiClient.retryWork(item);
+      if (result.last_error) throw new Error(`It failed again: ${result.last_error}`);
+      return 'Done.';
     });
 
   const triggerDemo = (scenario: DemoScenario) =>
@@ -249,7 +298,16 @@ export default function App() {
             />
           )}
           {data && currentTab === 'LEDGER' && (
-            <RecoveryLedgerScreen ledgerEntries={data.ledger} onSelectCaseId={openCase} />
+            <RecoveryLedgerScreen ledgerEntries={data.ledger} onSelectCaseId={openCase}>
+              <BooksPanel
+                balances={data.balances}
+                reconciliation={data.reconciliation}
+                queue={data.queue}
+                onReconcile={reconcile}
+                onRetry={retryWork}
+                onSelectCaseId={openCase}
+              />
+            </RecoveryLedgerScreen>
           )}
           {data && currentTab === 'ANALYTICS' && <AnalyticsScreen evaluation={data.evaluation} />}
           {data && currentTab === 'RECEIPTS' && (
@@ -276,7 +334,10 @@ export default function App() {
           onClose={() => setIsCaseOpen(false)}
           onExecute={execute}
           onReview={setApprovalCaseId}
+          payment={ledgerEntryOf(selectedId)}
           onSimulatePayment={simulatePayment}
+          onSimulateRefund={simulateRefund}
+          onSimulateDispute={simulateDispute}
           onRecheck={(caseId) =>
             run(async () => `Checked with the provider. Status: ${formatLabel((await apiClient.recheck(caseId)).status)}.`)
           }

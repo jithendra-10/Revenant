@@ -2,6 +2,7 @@
 
 Webhooks: https://docs.stripe.com/webhooks
 Decline codes: https://docs.stripe.com/declines/codes
+Disputes: https://docs.stripe.com/disputes/how-disputes-work
 """
 import hashlib
 import hmac
@@ -12,8 +13,11 @@ from typing import Any, Mapping
 import httpx
 
 from app.providers.base import (
+    DisputeRecord,
+    DisputeState,
     EventKind,
     Failure,
+    LinkState,
     MalformedEventError,
     OrderRecord,
     PaymentEvent,
@@ -23,6 +27,7 @@ from app.providers.base import (
     PaymentStatus,
     ProviderError,
     RetryResult,
+    SettleResult,
     SubscriptionRecord,
     SubscriptionStatus,
 )
@@ -70,6 +75,16 @@ _SUBSCRIPTION_STATUSES = {
 }
 
 
+_DISPUTE_STATES = {
+    "won": DisputeState.WON,
+    "lost": DisputeState.LOST,
+    "warning_closed": DisputeState.CLOSED,
+    "prevented": DisputeState.CLOSED,
+    "warning_needs_response": DisputeState.INQUIRY,
+    "warning_under_review": DisputeState.INQUIRY,
+}
+
+
 def _form(value: Any, prefix: str = "") -> dict[str, str]:
     """{"a": {"b": [1]}} -> {"a[b][0]": "1"}, the format Stripe's API takes."""
     if isinstance(value, dict):
@@ -104,6 +119,7 @@ def _invoice_subscription(invoice: dict) -> str | None:
 
 class StripeProvider(PaymentProvider):
     name = "stripe"
+    max_link_seconds = _MAX_LINK_SECONDS
 
     def __init__(
         self, *, secret_key: str, webhook_secret: str, return_url: str, transport: httpx.BaseTransport | None = None
@@ -175,6 +191,7 @@ class StripeProvider(PaymentProvider):
                 return {
                     "kind": EventKind.SUBSCRIPTION_CHARGE_FAILED if failed else EventKind.SUBSCRIPTION_CHARGED,
                     "payment_id": obj.get("id"),
+                    "invoice_id": obj.get("id"),
                     "subscription_id": subscription_id,
                     "amount": obj.get("amount_remaining") if failed else obj.get("amount_paid"),
                     "currency": currency,
@@ -182,12 +199,47 @@ class StripeProvider(PaymentProvider):
                     "customer_phone": obj.get("customer_phone"),
                 }
 
+        if event_type in {"customer.subscription.updated", "customer.subscription.deleted"}:
+            status = _SUBSCRIPTION_STATUSES.get(obj.get("status"))
+            if status in {SubscriptionStatus.HALTED, SubscriptionStatus.CANCELLED, SubscriptionStatus.EXPIRED}:
+                return {
+                    "kind": EventKind.SUBSCRIPTION_STOPPED,
+                    "subscription_id": obj.get("id"),
+                    "subscription_status": status,
+                }
+
+        if event_type in {"refund.created", "refund.updated", "refund.failed"}:
+            # A refund can stay pending first, and can fail even after it succeeded.
+            kind = {
+                "succeeded": EventKind.REFUNDED,
+                "failed": EventKind.REFUND_FAILED,
+                "canceled": EventKind.REFUND_FAILED,
+            }.get(obj.get("status"), EventKind.OTHER)
+            return {
+                "kind": kind,
+                "reference_id": obj.get("id"),
+                "payment_id": _id(obj.get("payment_intent")),
+                "amount": obj.get("amount"),
+                "currency": currency,
+            }
+
+        if event_type in {"charge.dispute.created", "charge.dispute.funds_withdrawn", "charge.dispute.closed"}:
+            return {
+                "kind": EventKind.DISPUTE,
+                "dispute_state": _DISPUTE_STATES.get(obj.get("status"), DisputeState.OPEN),
+                "reference_id": obj.get("id"),
+                "payment_id": _id(obj.get("payment_intent")),
+                "amount": obj.get("amount"),
+                "currency": currency,
+            }
+
         return {"kind": EventKind.OTHER}
 
     def _payment(self, raw: dict) -> PaymentRecord:
         error = raw.get("last_payment_error") or {}
         method = error.get("payment_method") or {}
         billing = method.get("billing_details") or {}
+        charge = raw.get("latest_charge")  # an object only when fetch_payment asked for it
         if raw["status"] == "succeeded":
             status = PaymentStatus.CAPTURED
         elif raw["status"] == "canceled" or (raw["status"] == "requires_payment_method" and error):
@@ -199,6 +251,7 @@ class StripeProvider(PaymentProvider):
             status=status,
             amount=raw["amount"],
             currency=raw["currency"].upper(),
+            refunded=charge.get("amount_refunded") or 0 if isinstance(charge, dict) else 0,
             method=method.get("type") or next(iter(raw.get("payment_method_types") or []), None),
             failure=_failure(error),
             customer_email=raw.get("receipt_email") or billing.get("email"),
@@ -215,7 +268,7 @@ class StripeProvider(PaymentProvider):
         )
 
     def fetch_payment(self, payment_id: str) -> PaymentRecord | None:
-        raw = self._get(f"/payment_intents/{payment_id}")
+        raw = self._get(f"/payment_intents/{payment_id}", **{"expand[]": "latest_charge"})
         return self._payment(raw) if raw else None
 
     def fetch_order(self, order_id: str) -> OrderRecord | None:
@@ -251,6 +304,26 @@ class StripeProvider(PaymentProvider):
             method=attempt.method if attempt else None,
             failure=attempt.failure if attempt else Failure(),
         )
+
+    def fetch_link_payment(self, link_id: str) -> PaymentRecord | None:
+        session = self._get(f"/checkout/sessions/{link_id}") or {}
+        payment_id = _id(session.get("payment_intent"))
+        return self.fetch_payment(payment_id) if session.get("payment_status") == "paid" and payment_id else None
+
+    def fetch_disputes(self, payment_id: str) -> list[DisputeRecord]:
+        items = (self._get("/disputes", payment_intent=payment_id, limit=100) or {}).get("data", [])
+        return [
+            DisputeRecord(id=d["id"], state=_DISPUTE_STATES.get(d["status"], DisputeState.OPEN), amount=d["amount"])
+            for d in items
+        ]
+
+    def charged_payment_id(self, payment_id: str | None) -> str | None:
+        # invoice.paid names only the invoice. One that was marked as paid
+        # outside Stripe has no payment behind it.
+        if not payment_id or not payment_id.startswith("in_"):
+            return payment_id
+        items = (self._get("/invoice_payments", invoice=payment_id, status="paid") or {}).get("data", [])
+        return next((_id(i["payment"].get("payment_intent")) for i in items if i.get("payment")), None)
 
     def is_subscription_charge(self, payment_id: str) -> bool:
         params = {
@@ -319,3 +392,36 @@ class StripeProvider(PaymentProvider):
                 return RetryResult("declined", _failure((exc.body or {}).get("error")).code)
             raise
         return RetryResult("requested")
+
+    def cancel_payment_link(self, link_id: str) -> LinkState:
+        try:
+            self._request("POST", f"/checkout/sessions/{link_id}/expire")
+            return LinkState.CANCELLED
+        except ProviderError as exc:
+            if exc.status not in {400, 404}:
+                raise
+        session = self._get(f"/checkout/sessions/{link_id}") or {}
+        if session.get("status") == "open":
+            raise ProviderError(self.name, "the checkout session could not be expired")
+        return LinkState.PAID if session.get("status") == "complete" else LinkState.CLOSED
+
+    def settle_subscription(
+        self, subscription_id: str, *, invoice_id: str | None, amount: int, currency: str, idempotency_key: str
+    ) -> SettleResult:
+        if not invoice_id:
+            subscription = self.fetch_subscription(subscription_id)
+            invoice_id = subscription.last_payment_id if subscription else None
+        invoice = self._get(f"/invoices/{invoice_id}") if invoice_id else None
+        if not invoice:
+            raise ProviderError(self.name, "the unpaid invoice was not found")
+        if invoice["status"] != "open":
+            return SettleResult("already_settled", f"The invoice is {invoice['status']}")
+        if invoice["amount_remaining"] > amount:
+            raise ProviderError(self.name, "the invoice is higher than the amount the customer paid")
+        self._request(
+            "POST",
+            f"/invoices/{invoice_id}/pay",
+            data=_form({"paid_out_of_band": "true"}),
+            headers={"Idempotency-Key": idempotency_key},
+        )
+        return SettleResult("settled")

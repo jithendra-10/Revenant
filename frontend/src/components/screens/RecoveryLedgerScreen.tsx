@@ -7,14 +7,25 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 
+const MONEY_STATES: Record<LedgerEntry['money_state'], string> = {
+  KEPT: 'Kept',
+  PARTLY_REFUNDED: 'Partly refunded',
+  REFUNDED: 'Refunded',
+  DISPUTED: 'In dispute',
+  CHARGED_BACK: 'Charged back',
+};
+
 interface RecoveryLedgerScreenProps {
   ledgerEntries: LedgerEntry[];
   onSelectCaseId: (caseId: string) => void;
+  /** Balances, reconciliation and queued work. */
+  children: React.ReactNode;
 }
 
 export const RecoveryLedgerScreen: React.FC<RecoveryLedgerScreenProps> = ({
   ledgerEntries,
   onSelectCaseId,
+  children,
 }) => {
   const [pipelineFilter, setPipelineFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -33,8 +44,10 @@ export const RecoveryLedgerScreen: React.FC<RecoveryLedgerScreenProps> = ({
   const grossRecovered = filteredEntries.reduce((sum, e) => sum + (e.recovered_amount_inr ?? 0), 0);
   const original = filteredEntries.reduce((sum, e) => sum + (e.original_amount_inr ?? 0), 0);
   const simulatedCount = filteredEntries.filter((e) => e.status === 'SIMULATED').length;
+  const netRecovered = filteredEntries.reduce((sum, e) => sum + (e.net_amount_inr ?? 0), 0);
   const tiles: Array<[string, string, string]> = [
     ['Recovered', formatINR(grossRecovered), `Of ${formatINR(original)} owed on these cases`],
+    ['Left after refunds and disputes', formatINR(netRecovered), `${formatINR(grossRecovered - netRecovered)} given back, held or lost`],
     ['Confirmed payments', String(filteredEntries.length - simulatedCount), 'Reported by the payment provider'],
     ['Simulated payments', String(simulatedCount), 'From the demo, not real money'],
   ];
@@ -43,10 +56,11 @@ export const RecoveryLedgerScreen: React.FC<RecoveryLedgerScreenProps> = ({
     downloadFile(
       `revenant_ledger_${Date.now()}.csv`,
       toCSV([
-        ['Ledger ID', 'Case ID', 'Provider', 'Pipeline', 'Payment', 'Currency', 'Original', 'Recovered', 'Time', 'Action', 'Source', 'Status'],
+        ['Ledger ID', 'Case ID', 'Provider', 'Pipeline', 'Payment', 'Currency', 'Original', 'Recovered', 'Refunded', 'Disputed', 'Net', 'Time', 'Action', 'Source', 'Status', 'Money'],
         ...filteredEntries.map((e) => [
           e.id, e.case_id, e.provider, e.pipeline, e.payment_ref, e.currency, e.original_amount, e.recovered_amount,
-          e.recovery_timestamp, e.action_taken, e.verification_source, e.status,
+          e.refunded_amount, e.disputed_amount, e.net_amount,
+          e.recovery_timestamp, e.action_taken, e.verification_source, e.status, e.money_state,
         ]),
       ]),
       'text/csv',
@@ -59,7 +73,7 @@ export const RecoveryLedgerScreen: React.FC<RecoveryLedgerScreenProps> = ({
         <div>
           <h1 className="text-xl font-bold text-white tracking-tight">Recovery Ledger</h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            Payments received after a recovery action.
+            Payments received after a recovery action, and what was given back since.
           </p>
         </div>
 
@@ -72,7 +86,7 @@ export const RecoveryLedgerScreen: React.FC<RecoveryLedgerScreenProps> = ({
         </button>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
         {tiles.map(([label, value, hint]) => (
           <div key={label} className="p-3.5 rounded-lg bg-[#0E131F] border border-slate-800">
             <div className="text-[11px] font-semibold text-slate-400">{label}</div>
@@ -122,6 +136,7 @@ export const RecoveryLedgerScreen: React.FC<RecoveryLedgerScreenProps> = ({
                 <th className="py-2.5 px-3">PIPELINE</th>
                 <th className="py-2.5 px-3">ORIGINAL</th>
                 <th className="py-2.5 px-3">RECOVERED</th>
+                <th className="py-2.5 px-3">LEFT</th>
                 <th className="py-2.5 px-3">ACTION</th>
                 <th className="py-2.5 px-3">CONFIRMATION</th>
               </tr>
@@ -129,7 +144,7 @@ export const RecoveryLedgerScreen: React.FC<RecoveryLedgerScreenProps> = ({
             <tbody className="divide-y divide-slate-800/80">
               {filteredEntries.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="py-10 text-center text-slate-500">No payments recovered yet.</td>
+                  <td colSpan={9} className="py-10 text-center text-slate-500">No payments recovered yet.</td>
                 </tr>
               )}
               {filteredEntries.map((entry) => {
@@ -162,6 +177,13 @@ export const RecoveryLedgerScreen: React.FC<RecoveryLedgerScreenProps> = ({
                       {formatMoney(entry.recovered_amount, entry.currency)}
                     </td>
 
+                    <td className="py-2.5 px-3 whitespace-nowrap">
+                      <span className="text-slate-100">{formatMoney(entry.net_amount, entry.currency)}</span>
+                      {entry.money_state !== 'KEPT' && (
+                        <span className="block text-[10px] text-amber-300">{MONEY_STATES[entry.money_state]}</span>
+                      )}
+                    </td>
+
                     <td className="py-2.5 px-3 text-slate-200 text-[11px]">
                       {formatLabel(entry.action_taken)}
                     </td>
@@ -186,6 +208,8 @@ export const RecoveryLedgerScreen: React.FC<RecoveryLedgerScreenProps> = ({
           </table>
         </div>
       </div>
+
+      {children}
     </div>
   );
 };

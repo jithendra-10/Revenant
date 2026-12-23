@@ -1,5 +1,5 @@
 """Safety Gate unit tests (spec section 20.2, T-SG-01..10)."""
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 import pytest
 

@@ -66,11 +66,16 @@ def select_next_best_action(
     recoverability_score: float,
     outstanding_amount: int,
     currency: str = "INR",
+    can_retry: bool = True,
 ) -> NextBestActionResult:
+    """`can_retry` is False once the provider has given up on a subscription."""
     if pipeline == PipelineType.MANDATE_FAILURE:
         candidates = _MANDATE_ROOT_CAUSE_CANDIDATES.get(root_cause, [ActionType.ROUTE_TO_SUPPORT])
     else:
         candidates = _ROOT_CAUSE_CANDIDATES.get(root_cause, [ActionType.ROUTE_TO_SUPPORT])
+
+    if not can_retry:
+        candidates = [a for a in candidates if a != ActionType.RETRY_MANDATE]
 
     ranked = rank_actions(
         candidates,

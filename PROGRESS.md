@@ -7,16 +7,16 @@ Updated after every change. Newest entry first. The plan is in [PLAN.md](PLAN.md
 | Phase | Status |
 |---|---|
 | 1. Make it work and make it honest | Code finished and CI passing; key revocation left |
-| 2. Support any payment provider | Code finished; test on real sandboxes left |
-| 3. Make it safe with money | Not started |
+| 2. Support any payment provider | Merged, CI passing; test on real sandboxes left |
+| 3. Make it safe with money | Code finished; not in CI yet |
 | 4. Fraud risk check | Not started |
 | 5. Finance-grade controls | Not started |
 | 6. Recovery model | Not started |
 | 7. Prove it | Not started |
 
-**Tests:** 141 pass, 0 fail (2026-12-23, local; Phase 2 has not run in CI yet)
+**Tests:** 274 pass, 0 fail (2026-12-23, local; Phase 3 has not run in CI yet)
 
-**Next:** merge Phase 2, then Phase 3.
+**Next:** merge Phase 3, then Phase 4 (fraud risk check).
 
 **Waiting on the project owner:**
 - Revoke the exposed LLM key and put a new one in `.env` and `backend/.env`.
@@ -25,6 +25,23 @@ Updated after every change. Newest entry first. The plan is in [PLAN.md](PLAN.md
 ## Log
 
 ### 2026-12-23
+Phase 3, safe with money:
+- **Queues in the database.** A webhook is stored and answered at once, then processed. Work that fails is tried again with longer and longer pauses, up to 8 times. After that it is shown in the console, where a person can retry it.
+- **No action twice, none lost.** Each action is saved before the provider is called, and every call carries a key that makes a repeat harmless. A worker that stops halfway loses its claim after 3 minutes and another one continues.
+- **The database prevents duplicates.** One case per order, payment or subscription, and two people cannot change one case at the same moment. The Redis locks are gone.
+- **Double-entry ledger.** Payments, refunds and disputes are balanced transactions. Recovered totals now go down again.
+- **Refunds and disputes** for all three providers. An open dispute holds the money, cancels the customer's links and pauses all their cases.
+- **Reconciliation** compares the ledger with the providers, once a day or on request. It reports differences and changes nothing.
+- **Contact rules.** At most 3 messages per customer in 24 hours, 4 hours apart, never at night in the customer's own time zone. A message that has to wait is sent later by itself.
+- **Links** are cancelled at the provider when a case closes. If the customer paid just before, the payment is found and counted.
+- **Subscriptions.** A paid link also settles the provider's own invoice (Stripe, PayPal). Razorpay cannot do that, so there the link waits until Razorpay stops charging.
+- Paying twice is recorded as money owed back to the customer, not as recovered.
+- Old cases are closed after 72 hours, after a last check with the provider.
+- The console shows refunds, disputes, account balances, reconciliation and queued work. The demo can refund and dispute.
+- Migration `0004` adds the new tables and copies earlier recoveries into the new ledger.
+
+Checks: 133 more tests. They stop the process before and after every database commit, repeat events, run several workers on the same event, send 300 random refunds and disputes, and plant errors for reconciliation to find. The new screens were checked in a browser.
+
 Phase 2, any payment provider:
 - One `PaymentProvider` interface with adapters for Razorpay, Stripe and PayPal. The pipelines no longer read any provider's own format.
 - Webhooks arrive at `/webhooks/{provider}`. Each adapter checks its provider's own signature.
@@ -37,7 +54,7 @@ Phase 2, any payment provider:
 - The demo endpoints now return 404 when demo mode is off.
 - Without Redis, the app waits for it only once every 30 seconds. Before, every action waited about 2 seconds while holding the database, and overlapping requests could fail with "database is locked".
 
-Checks: added 75 tests, most of them one suite run against all three providers, and ran 12 scenarios (4 per provider) in a browser.
+Checks: added 75 tests, most of them one suite run against all three providers, and ran 12 scenarios (4 per provider) in a browser. CI passed and it was merged.
 
 Phase 1, backend:
 - Added Alembic migrations. Docker Compose now runs them at startup.
