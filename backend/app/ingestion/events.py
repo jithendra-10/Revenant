@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.db.models import EventStore
+from app.db.models import EventStore, RecoveryCase
 from app.db.repositories import record_audit
 from app.domain.enums import AuditEventType, WorkStatus
 from app.providers.base import EventKind, PaymentEvent
@@ -88,6 +88,7 @@ def process_event(db: Session, stored_id: str, *, now: datetime | None = None) -
         return True
     if case_id:
         actions.run_case_actions(db, case_id)
+        actions.run_link_cancellations(db)
     return True
 
 
@@ -98,14 +99,16 @@ def process_due_events(db: Session, *, now: datetime | None = None) -> int:
 
 def _dispatch(db: Session, event: PaymentEvent) -> str | None:
     from app.pipelines import mandate_failure, payment_failure
-    from app.services import outcome
+    from app.services import fraud, outcome
 
     match event.kind:
         case EventKind.PAYMENT_FAILED:
             case_ = payment_failure.handle_payment_failed(db, event)
             return case_.id if case_ else None
         case EventKind.PAYMENT_CAPTURED:
-            return outcome.handle_payment_captured(db, event)
+            case_id = outcome.handle_payment_captured(db, event)
+            fraud.record_attempt(db, event, db.get(RecoveryCase, case_id) if case_id else None)
+            return case_id
         case EventKind.SUBSCRIPTION_CHARGE_FAILED:
             case_ = mandate_failure.handle_subscription_charge_failed(db, event)
             return case_.id if case_ else None

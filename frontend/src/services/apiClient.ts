@@ -47,8 +47,8 @@ async function request<T>(path: string, body?: unknown): Promise<T> {
 const id = encodeURIComponent;
 
 /** Demo amounts, in the smallest unit of the currency each provider mostly handles. */
-const INR = { PAYMENT_FAILURE: 480000, CHECKOUT_ABANDONMENT: 420000, MANDATE_FAILURE: 299900, HIGH_VALUE: 1850000 };
-const USD = { PAYMENT_FAILURE: 4800, CHECKOUT_ABANDONMENT: 4200, MANDATE_FAILURE: 2999, HIGH_VALUE: 18500 };
+const INR = { PAYMENT_FAILURE: 480000, CHECKOUT_ABANDONMENT: 420000, MANDATE_FAILURE: 299900, HIGH_VALUE: 1850000, CARD_TESTING: 9900 };
+const USD = { PAYMENT_FAILURE: 4800, CHECKOUT_ABANDONMENT: 4200, MANDATE_FAILURE: 2999, HIGH_VALUE: 18500, CARD_TESTING: 110 };
 
 export const demoMoney = (provider: ProviderName, scenario: DemoScenario) =>
   provider === 'razorpay' ? { amount: INR[scenario], currency: 'INR' } : { amount: USD[scenario], currency: 'USD' };
@@ -99,6 +99,9 @@ export const apiClient = {
       const created = cases.find((c) => c.reference_ids.order_id === order.order_id);
       if (!created) throw new ApiError('The scan did not create a case for the new order.', null);
       return created.id;
+    }
+    if (scenario === 'CARD_TESTING') {
+      return (await request<{ case_id: string }>('/demo/fraud/card_testing', event)).case_id;
     }
     const res = scenario === 'MANDATE_FAILURE'
       ? await request<{ case_id: string }>('/demo/mandates/fail', {

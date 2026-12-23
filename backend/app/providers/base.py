@@ -88,6 +88,9 @@ class PaymentEvent:
     reference_id: str | None = None  # the refund or dispute itself
     subscription_status: SubscriptionStatus | None = None
     dispute_state: DisputeState | None = None
+    # What was used to pay, if the provider lets us recognise it: a card or UPI id.
+    instrument: str | None = None
+    occurred_at: int | None = None  # epoch seconds, by the provider's clock
 
     def to_json(self) -> dict:
         return {key: value.value if isinstance(value, Enum) else value for key, value in asdict(self).items()}
@@ -111,6 +114,7 @@ class PaymentRecord:
     failure: Failure = Failure()
     customer_email: str | None = None
     customer_phone: str | None = None
+    instrument: str | None = None
 
 
 @dataclass(frozen=True)

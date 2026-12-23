@@ -14,7 +14,7 @@ from app.db.models import ActionRecord, RecoveryCase
 from app.db.repositories import create_case, queue_action, record_audit, transition_case
 from app.domain.enums import ActionType, AuditEventType, BlockReason, CaseStatus, WorkStatus
 from app.providers.registry import get_provider
-from app.services import outcome, safety_gate
+from app.services import fraud, outcome, safety_gate
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +42,7 @@ def handle_gate_block(db: Session, case: RecoveryCase, result: safety_gate.Safet
         case.approval_required = True
         transition_case(db, case, CaseStatus.APPROVAL_REQUIRED, metadata={"block_reason": reason.value})
         record_audit(db, case_id=case.id, event_type=AuditEventType.APPROVAL_REQUESTED)
-    elif reason == BlockReason.CONFIDENCE_BELOW_THRESHOLD:
+    elif reason in {BlockReason.CONFIDENCE_BELOW_THRESHOLD, BlockReason.FRAUD_RISK_HIGH}:
         transition_case(db, case, CaseStatus.ESCALATED, metadata={"block_reason": reason.value})
     elif reason == BlockReason.PROVIDER_STILL_RETRYING:
         # Normally the provider's event wakes the case. This is in case it gets lost.
@@ -69,11 +69,14 @@ def execute_with_receipt(db: Session, case: RecoveryCase) -> None:
     action (FR-15)."""
     provider = get_provider(case.provider)
     action = ActionType(case.recommended_action)
-    preview = safety_gate.evaluate(case, action, provider=provider, settings=get_settings())
+    risk = fraud.check_case(db, case)
+    preview = safety_gate.evaluate(case, action, provider=provider, settings=get_settings(), fraud=risk)
     case.approval_required = preview.requires_human_approval
     policy_checks = dict(preview.checks)
     if preview.block_reason:
         policy_checks["block_reason"] = preview.block_reason.value
+    if risk.signals:
+        policy_checks["fraud_signals"] = [s.detail for s in risk.signals]
 
     execute_case(db, case)
     queue_action(
@@ -99,6 +102,7 @@ def execute_case(db: Session, case: RecoveryCase, *, actor: str = "system") -> d
         provider=provider,
         settings=settings,
         already_approved=case.status == CaseStatus.ACTION_APPROVED.value,
+        fraud=fraud.check_case(db, case),
     )
     if not result.allowed:
         return handle_gate_block(db, case, result)

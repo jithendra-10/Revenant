@@ -52,6 +52,7 @@ def check_order(db: Session, tracked_id: str) -> tuple[str | None, bool]:
                 amount=payment.amount,
                 currency=payment.currency,
                 payment_method=payment.method,
+                instrument=payment.instrument,
                 failure=payment.failure,
                 customer_email=payment.customer_email or tracked.customer_email,
                 customer_phone=payment.customer_phone or tracked.customer_phone,

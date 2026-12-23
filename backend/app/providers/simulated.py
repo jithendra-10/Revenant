@@ -38,6 +38,12 @@ class Webhook:
     body: bytes
 
 
+def _card_digits(card: str) -> tuple[str, str]:
+    """First six and last four digits for a made-up card, always the same ones."""
+    number = f"{int(hashlib.sha256(card.encode()).hexdigest(), 16) % 10**10:010d}"
+    return number[:6], number[6:]
+
+
 def _new_id(prefix: str) -> str:
     return prefix + uuid.uuid4().hex[:14]
 
@@ -80,12 +86,13 @@ class SimulatedProvider(ABC):
     def fail_payment(
         self, failure: SimulatedFailure, *, amount: int, currency: str, payment_id: str | None = None,
         order_id: str | None = None, method: str = "card", email: str | None = None, phone: str | None = None,
+        card: str | None = None,
     ) -> Webhook: ...  # fmt: skip
 
     @abstractmethod
     def pay(
         self, *, amount: int, currency: str, payment_id: str | None = None, order_id: str | None = None,
-        case_id: str | None = None,
+        case_id: str | None = None, email: str | None = None,
     ) -> Webhook: ...  # fmt: skip
 
     @abstractmethod
@@ -211,23 +218,30 @@ class SimulatedRazorpay(SimulatedProvider):
         )
 
     def fail_payment(
-        self, failure, *, amount, currency, payment_id=None, order_id=None, method="upi", email=None, phone=None
+        self, failure, *, amount, currency, payment_id=None, order_id=None, method="upi", email=None, phone=None,
+        card=None,
     ):
+        details = {}
+        if card and method == "upi":
+            details = {"vpa": f"{card}@upi"}
+        elif card:
+            first, last = _card_digits(card)
+            details = {"card": {"id": _new_id("card_"), "iin": first, "last4": last, "network": "Visa"}}
         paid_since = self.payments.get(payment_id)  # a late webhook for a payment that has gone through
         payment = self._failed_payment(
             failure, payment_id=payment_id, order_id=order_id, amount=amount, currency=currency, method=method,
-            email=email, contact=phone,
+            email=email, contact=phone, **details,
         )  # fmt: skip
         if paid_since:
             self.payments[payment_id] = paid_since
         return self._event("payment.failed", payment=payment)
 
-    def pay(self, *, amount, currency, payment_id=None, order_id=None, case_id=None):
+    def pay(self, *, amount, currency, payment_id=None, order_id=None, case_id=None, email=None):
         order_id = order_id or self.payments.get(payment_id, {}).get("order_id")
         if order_id in self.orders:
             self.orders[order_id]["status"] = "paid"
         payment = self._payment(
-            payment_id, amount=amount, currency=currency, order_id=order_id,
+            payment_id, amount=amount, currency=currency, order_id=order_id, email=email,
             notes={"case_id": case_id} if case_id else [],
         )  # fmt: skip
         return self._event("payment.captured", payment=payment)
@@ -415,7 +429,10 @@ class SimulatedStripe(SimulatedProvider):
     def _event(self, event_type: str, obj: dict) -> Webhook:
         public = {k: v for k, v in obj.items() if not k.startswith("_")}
         body = json.dumps(
-            {"id": _new_id("evt_"), "object": "event", "type": event_type, "data": {"object": public}}
+            {
+                "id": _new_id("evt_"), "object": "event", "type": event_type, "created": int(time.time()),
+                "data": {"object": public},
+            }
         ).encode()
         now = int(time.time())
         signature = hmac.new(self.secret.encode(), f"{now}.".encode() + body, hashlib.sha256).hexdigest()
@@ -438,7 +455,7 @@ class SimulatedStripe(SimulatedProvider):
         self.payments[intent["id"]] = intent
         return intent
 
-    def _failed_intent(self, failure: SimulatedFailure, payment_id=None, *, method="card", email=None, phone=None, **f):
+    def _failed_intent(self, failure: SimulatedFailure, payment_id=None, *, method="card", email=None, phone=None, card=None, **f):
         code, decline = self._DECLINES.get(failure.reason, ("card_declined", "generic_decline"))
         return self._intent(
             payment_id,
@@ -449,25 +466,32 @@ class SimulatedStripe(SimulatedProvider):
                 "type": "card_error",
                 "code": code,
                 "decline_code": decline,
-                "payment_method": {"type": "card", "billing_details": {"email": email, "phone": phone}},
+                "payment_method": {
+                    "type": "card",
+                    "billing_details": {"email": email, "phone": phone},
+                    "card": {"fingerprint": hashlib.sha256(card.encode()).hexdigest()[:16]} if card else {},
+                },
             },
             **f,
         )
 
     def fail_payment(
-        self, failure, *, amount, currency, payment_id=None, order_id=None, method="card", email=None, phone=None
+        self, failure, *, amount, currency, payment_id=None, order_id=None, method="card", email=None, phone=None,
+        card=None,
     ):
         paid_since = self.payments.get(payment_id)
-        intent = self._failed_intent(failure, payment_id, amount=amount, currency=currency, email=email, phone=phone)
+        intent = self._failed_intent(
+            failure, payment_id, amount=amount, currency=currency, email=email, phone=phone, card=card
+        )
         if paid_since:
             self.payments[payment_id] = paid_since
         if order_id in self.orders:
             self.orders[order_id]["payment_intent"] = intent["id"]
         return self._event("payment_intent.payment_failed", intent)
 
-    def pay(self, *, amount, currency, payment_id=None, order_id=None, case_id=None):
+    def pay(self, *, amount, currency, payment_id=None, order_id=None, case_id=None, email=None):
         metadata = {"case_id": case_id} if case_id else {}
-        intent = self._intent(payment_id, amount=amount, currency=currency, metadata=metadata)
+        intent = self._intent(payment_id, amount=amount, currency=currency, metadata=metadata, receipt_email=email)
         if order_id in self.orders:
             session = self.orders[order_id]
             session.update(status="complete", payment_status="paid", payment_intent=intent["id"])
@@ -651,7 +675,14 @@ class SimulatedPayPal(SimulatedProvider):
         return hmac.new(b"simulated-paypal-key", message.encode(), hashlib.sha256).hexdigest()
 
     def _event(self, event_type: str, resource: dict) -> Webhook:
-        body = json.dumps({"id": f"WH-{self._id()}", "event_type": event_type, "resource": resource}).encode()
+        body = json.dumps(
+            {
+                "id": f"WH-{self._id()}",
+                "create_time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "event_type": event_type,
+                "resource": resource,
+            }
+        ).encode()
         transmission_id = str(uuid.uuid4())
         sent_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         headers = {
@@ -679,7 +710,8 @@ class SimulatedPayPal(SimulatedProvider):
         return capture
 
     def fail_payment(
-        self, failure, *, amount, currency, payment_id=None, order_id=None, method="card", email=None, phone=None
+        self, failure, *, amount, currency, payment_id=None, order_id=None, method="card", email=None, phone=None,
+        card=None,
     ):
         paid_since = self.payments.get(payment_id)
         if order_id not in self.orders:
@@ -696,7 +728,7 @@ class SimulatedPayPal(SimulatedProvider):
             self.payments[payment_id] = paid_since
         return self._event("PAYMENT.CAPTURE.DECLINED", capture)
 
-    def pay(self, *, amount, currency, payment_id=None, order_id=None, case_id=None):
+    def pay(self, *, amount, currency, payment_id=None, order_id=None, case_id=None, email=None):
         capture = self._capture(payment_id, amount=amount, currency=currency, order_id=order_id, status="COMPLETED")
         return self._event("PAYMENT.CAPTURE.COMPLETED", capture)
 

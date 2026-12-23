@@ -35,7 +35,7 @@ from app.domain.enums import (
 )
 from app.providers.base import LinkState, PaymentProvider
 from app.providers.registry import get_provider
-from app.services import contacts, email, llm_receipt, recheck, safety_gate, voice, work_queue
+from app.services import contacts, email, fraud, llm_receipt, recheck, safety_gate, voice, work_queue
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +78,14 @@ def run_case_actions(db: Session, case_id: str) -> None:
             return
         for action_id in ids:
             run_action(db, action_id)
+
+
+def run_link_cancellations(db: Session) -> None:
+    """A dispute or a fraud sign can close links of other cases than the one the
+    event was about. A link that must not be paid should not wait for the worker."""
+    is_cancellation = ActionRecord.action_type == ActionType.CANCEL_PAYMENT_LINK.value
+    for action_id in work_queue.due_ids(db, ActionRecord, ActionRecord.created_at, where=(is_cancellation,)):
+        run_action(db, action_id)
 
 
 def run_due_actions(db: Session, *, now: datetime | None = None) -> int:
@@ -168,10 +176,17 @@ def _save_failure(db: Session, action_id: str, exc: Exception) -> None:
 
 
 def _check(
-    case: RecoveryCase, action_type: ActionType, provider: PaymentProvider, now: datetime, history=None
+    db: Session, case: RecoveryCase, action_type: ActionType, provider: PaymentProvider, now: datetime, history=None
 ) -> safety_gate.SafetyGateResult:
     return safety_gate.evaluate(
-        case, action_type, provider=provider, settings=get_settings(), in_progress=True, contacts=history, now=now
+        case,
+        action_type,
+        provider=provider,
+        settings=get_settings(),
+        in_progress=True,
+        contacts=history,
+        fraud=fraud.assess(db, case),
+        now=now,
     )
 
 
@@ -184,7 +199,7 @@ def _blocked(result: safety_gate.SafetyGateResult) -> Wait | Cancel:
 def _create_link(db: Session, action: ActionRecord, case: RecoveryCase, now: datetime) -> Done | Wait | Cancel:
     provider = get_provider(case.provider)
     payload = action.payload
-    allowed = _check(case, ActionType.CREATE_PAYMENT_LINK, provider, now)
+    allowed = _check(db, case, ActionType.CREATE_PAYMENT_LINK, provider, now)
     if not allowed.allowed:
         return _blocked(allowed)
     if payload["expires_at"] <= now.timestamp():
@@ -228,7 +243,7 @@ def _create_link(db: Session, action: ActionRecord, case: RecoveryCase, now: dat
 
 def _retry_mandate(db: Session, action: ActionRecord, case: RecoveryCase, now: datetime) -> Done | Wait | Cancel:
     provider = get_provider(case.provider)
-    allowed = _check(case, ActionType.RETRY_MANDATE, provider, now)
+    allowed = _check(db, case, ActionType.RETRY_MANDATE, provider, now)
     if not allowed.allowed:
         return _blocked(allowed)
     retry = provider.retry_subscription(
@@ -257,8 +272,8 @@ def _link_expired(payload: dict, at: datetime) -> bool:
     return bool(payload.get("expires_at")) and payload["expires_at"] <= at.timestamp()
 
 
-def _message_block(case, action, action_type, provider, now, history=None) -> Wait | Cancel | None:
-    allowed = _check(case, action_type, provider, now, history)
+def _message_block(db, case, action, action_type, provider, now, history=None) -> Wait | Cancel | None:
+    allowed = _check(db, case, action_type, provider, now, history)
     outcome = None if allowed.allowed else _blocked(allowed)
     sent_at = outcome.until if isinstance(outcome, Wait) else now
     if not isinstance(outcome, Cancel) and _link_expired(action.payload, sent_at):
@@ -271,7 +286,7 @@ def _send_email(db: Session, action: ActionRecord, case: RecoveryCase, now: date
     reservation = contacts.find_reservation(db, action.id)
     # With a reservation this is a repeated try: the limits already counted it.
     history = None if reservation else contacts.recent_contacts(db, case.customer_email, now)
-    blocked = _message_block(case, action, ActionType.SEND_EMAIL_RECOVERY, provider, now, history)
+    blocked = _message_block(db, case, action, ActionType.SEND_EMAIL_RECOVERY, provider, now, history)
     if blocked:
         if reservation and isinstance(blocked, Wait):
             contacts.release_contact(db, action.id)
@@ -309,7 +324,7 @@ def _send_email(db: Session, action: ActionRecord, case: RecoveryCase, now: date
 
 def _generate_voice(db: Session, action: ActionRecord, case: RecoveryCase, now: datetime) -> Done | Wait | Cancel:
     provider = get_provider(case.provider)
-    blocked = _message_block(case, action, ActionType.GENERATE_VOICE_MESSAGE, provider, now)
+    blocked = _message_block(db, case, action, ActionType.GENERATE_VOICE_MESSAGE, provider, now)
     if blocked:
         return blocked
     result = voice.generate_voice_message(

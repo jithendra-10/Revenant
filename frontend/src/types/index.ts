@@ -112,6 +112,9 @@ export interface RecoveryCase {
   expected_net_value: number | null;
   expected_net_value_inr: number | null;
   approval_required: boolean;
+  /** Null for cases from before the fraud check existed. */
+  fraud_level: 'LOW' | 'MEDIUM' | 'HIGH' | null;
+  fraud_reasons: Array<{ code: string; level: 'MEDIUM' | 'HIGH'; detail: string }>;
   active_payment_link_id: string | null;
   contact_count: number;
   max_contacts: number;
@@ -219,7 +222,7 @@ export type NavigationTab =
   | 'PIPELINES'
   | 'SETTINGS';
 
-export type DemoScenario = 'PAYMENT_FAILURE' | 'CHECKOUT_ABANDONMENT' | 'MANDATE_FAILURE' | 'HIGH_VALUE';
+export type DemoScenario = 'PAYMENT_FAILURE' | 'CHECKOUT_ABANDONMENT' | 'MANDATE_FAILURE' | 'HIGH_VALUE' | 'CARD_TESTING';
 
 /** Totals are in rupees. */
 interface CaseStats {

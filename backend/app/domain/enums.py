@@ -103,6 +103,12 @@ ACTIONS_BY_PIPELINE: dict[PipelineType, set[ActionType]] = {
 }
 
 
+class RiskLevel(str, Enum):
+    LOW = "LOW"
+    MEDIUM = "MEDIUM"  # a person must look first
+    HIGH = "HIGH"  # never help this payment, not even with an approval
+
+
 class RootCauseA(str, Enum):
     TRANSIENT_GATEWAY = "TRANSIENT_GATEWAY"
     CUSTOMER_AUTH_FAILURE = "CUSTOMER_AUTH_FAILURE"
@@ -139,6 +145,8 @@ class BlockReason(str, Enum):
     PROVIDER_STILL_RETRYING = "PROVIDER_STILL_RETRYING"
     CUSTOMER_CONTACT_LIMIT = "CUSTOMER_CONTACT_LIMIT"
     CONTACT_COOLDOWN = "CONTACT_COOLDOWN"
+    FRAUD_RISK_HIGH = "FRAUD_RISK_HIGH"
+    FRAUD_REVIEW_REQUIRED = "FRAUD_REVIEW_REQUIRED"
 
 
 class ReceiptStatus(str, Enum):
@@ -187,6 +195,7 @@ class AuditEventType(str, Enum):
     DISPUTE_UPDATED = "DISPUTE_UPDATED"
     RECOVERY_PAUSED = "RECOVERY_PAUSED"
     RECOVERY_UNPAUSED = "RECOVERY_UNPAUSED"
+    FRAUD_RISK_FOUND = "FRAUD_RISK_FOUND"
 
 
 class WorkStatus(str, Enum):

@@ -22,7 +22,7 @@ provider webhook or scan
    -> queue: drop duplicates, retry on errors
    -> score recoverability, find the cause
    -> pick the action with the best expected value
-   -> safety gate --> blocked, or sent for human approval
+   -> safety gate, with a fraud check --> blocked, or sent for human approval
    -> save the action, then do it (link, email, retry)
    -> confirmed payment, refund or dispute -> double-entry ledger
    -> daily comparison with the provider
@@ -42,6 +42,24 @@ provider webhook or scan
 - **Work that keeps failing** appears in the console on the Ledger page, with a retry button.
 
 The tests stop the process before and after every database commit and check that the result is the same. See the [report](REPORT.md#tests).
+
+## Fraud check
+A failed payment can be a stolen card, or someone testing a list of cards. Sending a recovery link would help them. Before any action, rules in [`fraud.py`](backend/app/services/fraud.py) look at recent attempts by the same customer or card:
+
+| Sign | A person checks | Blocked |
+|---|---:|---:|
+| Failed payments in 1 hour | 5 | 10 |
+| Cards used by one customer in 24 hours | 3 | 5 |
+| Customers using one card in 24 hours | 3 | 5 |
+| Bank reports the card | as risky | as stolen, lost or fraudulent |
+| Many strangers failing with one amount | yes | |
+| Over 5 times the customer's usual amount | yes | |
+
+Two signs together also block. If an attack shows only later, the links already sent to it are cancelled.
+
+In a simulation with Stripe and Razorpay, attacks that reuse one email or one card were left with no usable link, and 96.5% of normal customers were not affected. Slow attacks, and attacks with a new card and email each time, are **not** caught. The [report](REPORT.md#fraud-check) has all rates.
+
+It also compares models trained on 283,726 real card payments. They are a benchmark only and decide nothing live.
 
 ## Payment providers
 
@@ -66,6 +84,7 @@ Checks run in [`safety_gate.py`](backend/app/services/safety_gate.py) before any
 - Action is allowed for the pipeline
 - Payment is not already captured
 - No dispute, and the customer has not opted out
+- Fraud risk is not high; a medium risk needs human approval
 - At most 2 messages per case and 3 per customer in 24 hours, at least 4 hours apart
 - No messages from 22:00 to 08:00 in the customer's time zone; they are sent later
 - The provider has stopped charging by itself, where a link could make the customer pay twice
@@ -152,7 +171,7 @@ The [CI workflow](.github/workflows/ci.yml) runs these on SQLite and PostgreSQL,
 | `GET /audit` | Audit trail |
 | `GET /metrics/summary`, `/metrics/pipelines` | Live totals |
 | `GET /metrics/evaluation`, `POST /evaluation/run` | Simulation results |
-| `POST /demo/...` | Simulate payments, orders, mandates, refunds and disputes (demo mode only) |
+| `POST /demo/...` | Simulate payments, orders, mandates, refunds, disputes and a card-testing attack (demo mode only) |
 
 There is no login yet, so do not expose the API publicly.
 
@@ -168,9 +187,9 @@ backend/app/
   providers/    Razorpay, Stripe and PayPal adapters, and their simulators
   ingestion/    webhooks and their queue
   pipelines/    the three recovery flows
-  services/     safety gate, actions, ledger, reconciliation, LLM
+  services/     safety gate, fraud check, actions, ledger, reconciliation, LLM
   ml/           recovery scoring
-  evaluation/   simulation
+  evaluation/   recovery and fraud simulations, model benchmark
   domain/       statuses, state machine, currencies
 frontend/src/   operator console
 ```

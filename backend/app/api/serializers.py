@@ -93,6 +93,8 @@ def case_to_dict(case: RecoveryCase, *, receipt_id: str | None = None, settings:
         "expected_net_value": to_major(case.expected_net_value, case.currency),
         "expected_net_value_inr": _to_inr(case.expected_net_value, case.currency),
         "approval_required": case.approval_required,
+        "fraud_level": case.fraud_level,
+        "fraud_reasons": case.fraud_reasons or [],
         "active_payment_link_id": case.active_payment_link_id,
         "contact_count": case.contact_count,
         "max_contacts": settings.max_contacts_per_case,
@@ -154,6 +156,7 @@ _AUDIT_RESULTS = {
     AuditEventType.MESSAGE_DELAYED.value: "DELAYED",
     AuditEventType.EXTRA_PAYMENT.value: "FLAGGED",
     AuditEventType.RECOVERY_PAUSED.value: "FLAGGED",
+    AuditEventType.FRAUD_RISK_FOUND.value: "FLAGGED",
     AuditEventType.RECEIPT_GENERATION_FAILED.value: "FAILED",
 }
 
@@ -178,6 +181,9 @@ def _audit_details(entry: AuditLog) -> str:
         return f"Payment link {meta.get('link_id')}: {meta.get('state')}"
     if event == AuditEventType.MESSAGE_DELAYED.value:
         return f"{meta.get('action')} waits until {meta.get('until')} ({meta.get('block_reason')})"
+    if event == AuditEventType.FRAUD_RISK_FOUND.value:
+        reasons = "; ".join(s["detail"] for s in meta.get("signals", []))
+        return f"Fraud risk {str(meta.get('level')).lower()}: {reasons}"
     if event == AuditEventType.EVENT_FAILED.value:
         return f"Event {meta.get('event_id')} could not be processed: {meta.get('reason')}"
     if entry.before_state and entry.after_state:
@@ -305,6 +311,7 @@ _PASSED_CHECKS = {
     "pipeline_action_compatible": "Action is allowed for this pipeline",
     "payment_already_captured": "Payment is still unpaid",
     "dispute_flag": "No dispute on the payment",
+    "fraud_risk": "Fraud risk is not high",
     "opt_out": "Customer has not opted out",
     "contact_count": "Contact limit not reached",
     "quiet_hours": "Outside quiet hours",
@@ -318,8 +325,11 @@ _PASSED_CHECKS = {
     "approval_threshold_ok": "Amount is within the automatic limit",
 }
 
+_APPROVAL_REASONS = {BlockReason.APPROVAL_REQUIRED.value, BlockReason.FRAUD_REVIEW_REQUIRED.value}
+
 _VALUE_CHECKS = {
     "contact_count": "{} contacts so far",
+    "fraud_risk": "Level {}",
     "attempt_count": "{} attempts so far",
     "case_age_hours": "{} hours old",
     "recoverability_score": "Score {}",
@@ -331,6 +341,7 @@ def policy_checks_to_list(checks: dict | None) -> list[dict]:
     passed, in order, followed by the one that stopped the action (if any)."""
     checks = dict(checks or {})
     block_reason = checks.pop("block_reason", None)
+    fraud_signals = checks.pop("fraud_signals", [])
     items = []
     for key, value in checks.items():
         if key in {"payment_already_captured", "quiet_hours"} and value:
@@ -338,13 +349,14 @@ def policy_checks_to_list(checks: dict | None) -> list[dict]:
         detail = _VALUE_CHECKS[key].format(value) if key in _VALUE_CHECKS and value is not None else None
         items.append({"id": key, "name": _PASSED_CHECKS.get(key, key), "status": "PASSED", "reason": detail})
     if block_reason:
-        needs_approval = block_reason == BlockReason.APPROVAL_REQUIRED.value
+        needs_approval = block_reason in _APPROVAL_REASONS
+        about_fraud = block_reason in {BlockReason.FRAUD_RISK_HIGH.value, BlockReason.FRAUD_REVIEW_REQUIRED.value}
         items.append(
             {
                 "id": block_reason,
                 "name": "Needs human approval" if needs_approval else "Blocked",
                 "status": "WARNING" if needs_approval else "BLOCKED",
-                "reason": block_reason,
+                "reason": "; ".join(fraud_signals) if about_fraud and fraud_signals else block_reason,
             }
         )
     return items

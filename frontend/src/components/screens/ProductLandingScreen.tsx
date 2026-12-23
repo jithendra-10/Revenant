@@ -28,6 +28,7 @@ export const ProductLandingScreen: React.FC<ProductLandingScreenProps> = ({ eval
     'The case is still open for action',
     'The payment is not already captured',
     'No dispute, and the customer has not opted out',
+    'No high fraud risk; a medium risk needs human approval',
     `At most ${settings.max_contacts_per_case} contacts per case`,
     `No messages from ${settings.quiet_hours_start} to ${settings.quiet_hours_end}, customer's local time`,
     'Only one active payment link',

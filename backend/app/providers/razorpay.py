@@ -92,6 +92,16 @@ def _failure(payment: dict) -> Failure:
     )
 
 
+def _instrument(payment: dict) -> str | None:
+    """Razorpay does not promise the same card id for every payment with one card,
+    so this uses the first and last digits. Rarely, two cards share them."""
+    card = payment.get("card") or {}
+    first = card.get("iin") or card.get("token_iin")
+    if first and card.get("last4"):
+        return f"{first}-{card['last4']}"
+    return (payment.get("vpa") or "").lower() or None
+
+
 class RazorpayProvider(PaymentProvider):
     name = "razorpay"
     can_settle_subscription = False
@@ -138,6 +148,8 @@ class RazorpayProvider(PaymentProvider):
             currency=money.get("currency"),
             payment_method=payment.get("method"),
             failure=_failure(payment),
+            instrument=_instrument(payment),
+            occurred_at=body.get("created_at"),
             customer_email=payment.get("email"),
             customer_phone=payment.get("contact"),
         )
@@ -157,6 +169,7 @@ class RazorpayProvider(PaymentProvider):
             order_id=raw.get("order_id"),
             method=raw.get("method"),
             failure=_failure(raw),
+            instrument=_instrument(raw),
             customer_email=raw.get("email"),
             customer_phone=raw.get("contact"),
         )

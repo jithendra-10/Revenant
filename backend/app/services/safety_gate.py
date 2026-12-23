@@ -17,11 +17,13 @@ from app.domain.enums import (
     ActionType,
     BlockReason,
     PipelineType,
+    RiskLevel,
 )
 from app.domain.money import to_inr_paise
 from app.domain.timezones import customer_zones, quiet_until
 from app.providers.base import PaymentProvider, SubscriptionStatus
 from app.services.enrichment import MANDATE_INELIGIBLE_STATUSES, is_captured
+from app.services.fraud import FraudAssessment
 
 _CONTACT_ACTIONS = {ActionType.SEND_EMAIL_RECOVERY, ActionType.GENERATE_VOICE_MESSAGE, ActionType.CREATE_PAYMENT_LINK}
 _QUIET_HOUR_GATED_ACTIONS = {ActionType.SEND_EMAIL_RECOVERY, ActionType.GENERATE_VOICE_MESSAGE}
@@ -61,6 +63,7 @@ def evaluate(
     already_approved: bool = False,
     in_progress: bool = False,
     contacts: ContactHistory | None = None,
+    fraud: FraudAssessment | None = None,
     now: datetime | None = None,
 ) -> SafetyGateResult:
     """`in_progress` is for a step of an action this gate has already allowed,
@@ -90,6 +93,12 @@ def evaluate(
     if case.dispute_flag:
         return SafetyGateResult(allowed=False, block_reason=BlockReason.PAYMENT_IN_DISPUTE, checks=checks)
     checks["dispute_flag"] = False
+
+    if fraud and fraud.level == RiskLevel.HIGH:
+        # Not something a person can approve: helping would help the attacker.
+        return SafetyGateResult(allowed=False, block_reason=BlockReason.FRAUD_RISK_HIGH, checks=checks)
+    if fraud:
+        checks["fraud_risk"] = fraud.level.value
 
     if action in _CONTACT_ACTIONS:
         if case.opt_out:
@@ -172,6 +181,15 @@ def evaluate(
             allowed=False, block_reason=BlockReason.CONFIDENCE_BELOW_THRESHOLD, checks=checks
         )
     checks["recoverability_score"] = case.recoverability_score
+
+    # Sending the case to a person is what a review would do anyway.
+    if fraud and fraud.level == RiskLevel.MEDIUM and not already_approved and action != ActionType.ROUTE_TO_SUPPORT:
+        return SafetyGateResult(
+            allowed=False,
+            block_reason=BlockReason.FRAUD_REVIEW_REQUIRED,
+            requires_human_approval=True,
+            checks=checks,
+        )
 
     amount_inr = to_inr_paise(case.amount, case.currency)
     if not already_approved and (amount_inr is None or amount_inr > settings.approval_threshold_paise):

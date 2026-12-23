@@ -16,7 +16,7 @@ What a payments project should cover, and where this one does.
 | Multiple payment providers and currencies | Razorpay, Stripe and PayPal, simulated | Phase 2 |
 | Ledger and reconciliation | Double-entry ledger, checked daily against the providers | Phase 3 |
 | Refunds, disputes and chargebacks | Working in the demo | Phase 3 |
-| Fraud detection | Missing | Phase 4 |
+| Fraud detection | Rules in the safety gate; a trained model as offline benchmark | Phase 4 |
 | Human approval | Working, without login | Phases 1 and 5 |
 | Login, roles, audit and data protection | Audit log only | Phase 5 |
 | Machine learning | Hand-set weights | Phases 4 and 6 |
@@ -69,12 +69,12 @@ What a payments project should cover, and where this one does.
 ## Phase 4: Fraud risk check
 Fraud detection supports recovery; it is not a second product. The question it answers is: *is it safe to help this payment go through?* A failed payment may be a stolen card or card testing, and sending a recovery link would help the attacker.
 
-- [ ] Start with rules: many failures in a short time, many cards for one customer, unusual amount
-- [ ] Store the customer and device history those rules need
-- [ ] Add a fraud check to the safety gate: low risk continues, medium goes to human review, high is blocked
-- [ ] Show the reasons for each fraud decision
-- [ ] Train a model on a public dataset and compare it with the rules
-- [ ] Report precision, recall, PR-AUC and the cost of false alarms, never accuracy alone
+- [x] Start with rules: many failures in a short time, many cards for one customer, unusual amount
+- [x] Store the customer and card history those rules need (providers send no device or IP data)
+- [x] Add a fraud check to the safety gate: low risk continues, medium goes to human review, high is blocked
+- [x] Show the reasons for each fraud decision
+- [x] Train a model on a public dataset and compare it with the rules (only the amount rule can run on that data)
+- [x] Report precision, recall, PR-AUC and the cost of false alarms, never accuracy alone
 
 **Known limit:** public fraud datasets do not have the same fields as provider webhooks. The model is therefore an offline benchmark until matching data exists, and the rules make the live decision.
 
