@@ -20,7 +20,11 @@ from app.db.session import get_db
 from app.domain.enums import TERMINAL_STATUSES, BlockReason, CaseStatus, PipelineType
 from app.pipelines import base as pipeline_base
 from app.pipelines import checkout_abandonment, mandate_failure, payment_failure
+from app.providers.base import EventKind, PaymentEvent
+from app.providers.registry import get_provider
 from app.services import approval as approval_service
+from app.services import outcome
+from app.services.enrichment import enrich_mandate_failure, is_captured
 
 router = APIRouter(prefix="/cases", tags=["cases"])
 
@@ -132,53 +136,41 @@ def stop(case_id: str, body: StopRequest = StopRequest(), db: Session = Depends(
 
 @router.post("/{case_id}/recheck")
 def recheck(case_id: str, db: Session = Depends(get_db)):
+    """Asks the provider whether the money has arrived, in case a webhook was missed."""
     case = get_case_or_404(db, case_id)
+    provider = get_provider(case.provider)
+    checked = {"provider": case.provider, "event_id": f"recheck_{_request_id()}", "event_type": "recheck"}
+    verified_by = f"{case.provider}_api"
 
-    from app.services.enrichment import enrich_checkout_abandonment, enrich_mandate_failure, recheck_authoritative_state
-    from app.services.outcome import handle_payment_captured, handle_subscription_charged
-    from app.services.razorpay_gateway import get_gateway
-
-    gateway = get_gateway()
-
-    if case.pipeline == PipelineType.MANDATE_FAILURE.value and case.subscription_id:
-        context = enrich_mandate_failure(gateway, subscription_id=case.subscription_id)
-        if context.already_recovered and case.status not in {s.value for s in TERMINAL_STATUSES}:
-            handle_subscription_charged(
-                db,
-                entity={
-                    "subscription": {"entity": {"id": case.subscription_id}},
-                    "payment": {"entity": {"id": case.payment_id, "amount": case.amount, "currency": case.currency}},
-                },
+    if case.status in {s.value for s in TERMINAL_STATUSES}:
+        pass
+    elif case.pipeline == PipelineType.MANDATE_FAILURE.value:
+        context = enrich_mandate_failure(provider, subscription_id=case.subscription_id)
+        if context.already_recovered:
+            subscription = context.subscription
+            event = PaymentEvent(
+                **checked,
+                kind=EventKind.SUBSCRIPTION_CHARGED,
+                payment_id=subscription.last_payment_id,
+                subscription_id=case.subscription_id,
+                amount=subscription.amount,
+                currency=subscription.currency,
             )
-        db.commit()
-        return {"data": case_to_dict(case), "meta": {"request_id": _request_id()}}
-
-    already_captured = False
-    payment_id_for_entity = case.payment_id
-
-    if case.payment_id:
-        already_captured = recheck_authoritative_state(gateway, payment_id=case.payment_id)
-    elif case.pipeline == PipelineType.CHECKOUT_ABANDONMENT.value and case.order_id:
-        # Pipeline B cases have no payment_id until the customer actually
-        # pays -- check order status directly instead.
-        context = enrich_checkout_abandonment(gateway, order_id=case.order_id)
-        already_captured = context.already_paid
-        if context.order:
-            payment_id_for_entity = context.order.get("id")
-
-    if already_captured and case.status not in {s.value for s in TERMINAL_STATUSES}:
-        handle_payment_captured(
-            db,
-            entity={
-                "payment": {
-                    "entity": {
-                        "id": payment_id_for_entity,
-                        "order_id": case.order_id,
-                        "amount": case.amount,
-                        "currency": case.currency,
-                    }
-                }
-            },
-        )
+            outcome.handle_subscription_charged(db, event, verified_by=verified_by)
+    else:
+        payment = provider.fetch_payment(case.payment_id) if case.payment_id else None
+        if not is_captured(payment) and case.order_id:
+            # The customer may have paid the order with another payment.
+            payment = next((p for p in provider.find_payments_for_order(case.order_id) if is_captured(p)), None)
+        if is_captured(payment):
+            event = PaymentEvent(
+                **checked,
+                kind=EventKind.PAYMENT_CAPTURED,
+                payment_id=payment.id,
+                case_id=case.id,
+                amount=payment.amount,
+                currency=payment.currency,
+            )
+            outcome.handle_payment_captured(db, event, verified_by=verified_by)
     db.commit()
     return {"data": case_to_dict(case), "meta": {"request_id": _request_id()}}

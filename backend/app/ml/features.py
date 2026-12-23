@@ -2,9 +2,14 @@
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+from app.domain.money import to_inr_paise
 
-def amount_band(amount_paise: int) -> str:
-    rupees = amount_paise / 100
+
+def amount_band(amount: int, currency: str) -> str:
+    paise = to_inr_paise(amount, currency)
+    if paise is None:
+        return "high"  # size unknown, so be careful
+    rupees = paise / 100
     if rupees < 1000:
         return "low"
     if rupees <= 10000:
@@ -46,6 +51,7 @@ def build_pipeline_a_features(
     failure_source: str | None,
     payment_method: str | None,
     amount: int,
+    currency: str = "INR",
     num_prior_attempts: int,
     customer_prior_success_count: int,
     failed_at: datetime | None,
@@ -71,7 +77,7 @@ def build_pipeline_a_features(
         failure_code=failure_code,
         failure_source=failure_source,
         payment_method=payment_method,
-        amount_band=amount_band(amount),
+        amount_band=amount_band(amount, currency),
         num_prior_attempts=num_prior_attempts,
         customer_prior_success_count=customer_prior_success_count,
         time_since_failure_minutes=minutes_elapsed,
@@ -111,6 +117,7 @@ def build_pipeline_b_features(
     *,
     order_created_at: datetime | None,
     amount: int,
+    currency: str = "INR",
     customer_prior_orders: int = 0,
     merchant_category: str = "general",
     has_customer_email: bool,
@@ -131,7 +138,7 @@ def build_pipeline_b_features(
 
     return PipelineBFeatures(
         time_since_order_minutes=minutes_elapsed,
-        amount_band=amount_band(amount),
+        amount_band=amount_band(amount, currency),
         customer_prior_orders=customer_prior_orders,
         merchant_category=merchant_category,
         order_hour=now.hour,
@@ -173,6 +180,7 @@ def build_pipeline_c_features(
     prior_successful_charges: int = 0,
     days_since_last_success: int = 0,
     amount: int,
+    currency: str = "INR",
 ) -> PipelineCFeatures:
     missing: list[str] = []
     if failure_reason is None:
@@ -186,6 +194,6 @@ def build_pipeline_c_features(
         subscription_age_days=subscription_age_days,
         prior_successful_charges=prior_successful_charges,
         days_since_last_success=days_since_last_success,
-        amount_band=amount_band(amount),
+        amount_band=amount_band(amount, currency),
         missing_features=missing,
     )

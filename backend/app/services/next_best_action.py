@@ -65,6 +65,7 @@ def select_next_best_action(
     root_cause: RootCauseA | RootCauseC,
     recoverability_score: float,
     outstanding_amount: int,
+    currency: str = "INR",
 ) -> NextBestActionResult:
     if pipeline == PipelineType.MANDATE_FAILURE:
         candidates = _MANDATE_ROOT_CAUSE_CANDIDATES.get(root_cause, [ActionType.ROUTE_TO_SUPPORT])
@@ -72,7 +73,10 @@ def select_next_best_action(
         candidates = _ROOT_CAUSE_CANDIDATES.get(root_cause, [ActionType.ROUTE_TO_SUPPORT])
 
     ranked = rank_actions(
-        candidates, recoverability_score=recoverability_score, outstanding_amount=outstanding_amount
+        candidates,
+        recoverability_score=recoverability_score,
+        outstanding_amount=outstanding_amount,
+        currency=currency,
     )
     top = ranked[0]
     return NextBestActionResult(

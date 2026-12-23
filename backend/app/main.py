@@ -7,6 +7,8 @@ from app.api import approvals, audit, cases, decisions, demo, evaluation, health
 from app.config import get_settings
 from app.domain.state_machine import IllegalTransitionError
 from app.ingestion import webhook_router
+from app.providers.base import ProviderError
+from app.providers.registry import UnknownProviderError
 
 settings = get_settings()
 
@@ -27,6 +29,21 @@ def illegal_transition_handler(_: Request, exc: IllegalTransitionError) -> JSONR
     not a server fault. Applies to every route."""
     return JSONResponse(
         status_code=409, content={"detail": {"error": {"code": "ILLEGAL_TRANSITION", "message": str(exc)}}}
+    )
+
+
+@app.exception_handler(UnknownProviderError)
+def unknown_provider_handler(_: Request, exc: UnknownProviderError) -> JSONResponse:
+    return JSONResponse(
+        status_code=404, content={"detail": {"error": {"code": "UNKNOWN_PROVIDER", "message": str(exc)}}}
+    )
+
+
+@app.exception_handler(ProviderError)
+def provider_error_handler(_: Request, exc: ProviderError) -> JSONResponse:
+    """The payment provider failed, not this service. Webhook senders retry."""
+    return JSONResponse(
+        status_code=502, content={"detail": {"error": {"code": "PROVIDER_ERROR", "message": str(exc)}}}
     )
 
 

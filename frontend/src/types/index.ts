@@ -1,10 +1,13 @@
 /**
  * Shapes returned by the backend (backend/app/api/serializers.py, metrics.py).
- * Amounts are in rupees. `null` means "not known": show it as such, never
+ * Amounts are in the row's own currency (rupees, dollars); `*_inr` is the same
+ * value in rupees, and null if the currency has no reference rate. `null` means "not known": show it as such, never
  * replace it with a made-up value.
  */
 
 export type PipelineType = 'PAYMENT_FAILURE' | 'CHECKOUT_ABANDONMENT' | 'MANDATE_FAILURE';
+
+export type ProviderName = 'razorpay' | 'stripe' | 'paypal';
 
 /** Same names as CaseStatus in backend/app/domain/enums.py. */
 export type CaseStatus =
@@ -83,10 +86,12 @@ export interface CaseActionRecord {
 
 export interface RecoveryCase {
   id: string;
+  provider: ProviderName;
   pipeline: PipelineType;
   status: CaseStatus;
   amount: number;
   currency: string;
+  amount_inr: number | null;
   customer: {
     masked_email: string | null;
     masked_phone: string | null;
@@ -105,6 +110,7 @@ export interface RecoveryCase {
   failure_reason: string | null;
   recommended_action: string | null;
   expected_net_value: number | null;
+  expected_net_value_inr: number | null;
   approval_required: boolean;
   active_payment_link_id: string | null;
   contact_count: number;
@@ -127,10 +133,14 @@ export interface CaseDetail extends RecoveryCase {
 export interface LedgerEntry {
   id: string;
   case_id: string;
+  provider: ProviderName;
   pipeline: PipelineType;
   payment_ref: string | null;
+  currency: string;
   original_amount: number;
   recovered_amount: number;
+  original_amount_inr: number | null;
+  recovered_amount_inr: number | null;
   recovery_percentage: number | null;
   recovery_timestamp: string;
   action_taken: string | null;
@@ -166,6 +176,7 @@ export type NavigationTab =
 
 export type DemoScenario = 'PAYMENT_FAILURE' | 'CHECKOUT_ABANDONMENT' | 'MANDATE_FAILURE' | 'HIGH_VALUE';
 
+/** Totals are in rupees. */
 interface CaseStats {
   total_cases: number;
   open_cases: number;
@@ -182,6 +193,8 @@ interface CaseStats {
 export interface KPISummary extends CaseStats {
   gross_recovered_amount: number;
   safety_gate_blocks: number;
+  /** Cases in a currency with no reference rate. They are not in the totals. */
+  cases_without_inr_rate: number;
 }
 
 export interface PipelineSummary extends CaseStats {
@@ -204,6 +217,8 @@ export interface PolicySettings {
   max_case_attempts: number;
   case_max_age_hours: number;
   demo_mode: boolean;
+  providers: ProviderName[];
+  inr_rates: Record<string, number>;
 }
 
 /** GET /metrics/evaluation: the offline run on synthetic cases. */

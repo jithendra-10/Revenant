@@ -21,6 +21,17 @@ class Settings(BaseSettings):
     razorpay_key_secret: str = ""
     razorpay_webhook_secret: str = ""
 
+    stripe_secret_key: str = ""
+    stripe_webhook_secret: str = ""
+
+    paypal_client_id: str = ""
+    paypal_client_secret: str = ""
+    paypal_webhook_id: str = ""
+    paypal_base_url: str = "https://api-m.sandbox.paypal.com"
+
+    # Where Stripe sends the customer after paying a recovery link.
+    payment_return_url: str = "http://localhost:5173"
+
     resend_api_key: str = ""
     resend_from_email: str = "recovery@example.com"
 
@@ -33,6 +44,9 @@ class Settings(BaseSettings):
 
     # Safety Gate policy defaults (spec section 15 / FR-9, FR-19)
     approval_threshold_inr: int = 10000
+    # Rupees per unit, used to apply INR limits to other currencies. Fixed
+    # reference values, not live rates. No rate means a person must approve.
+    inr_rates: dict[str, float] = {"USD": 90, "EUR": 100, "GBP": 115}
     max_contacts_per_case: int = 2
     max_contacts_per_customer_24h: int = 3
     quiet_hours_start: str = "22:00"

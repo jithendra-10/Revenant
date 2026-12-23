@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { CaseDetail, CLOSED_STATUSES, RECOVERED_STATUSES } from '../../types';
-import { formatINR, formatDateTime, formatLabel, formatPercent, formatRelativeTime } from '../../lib/formatters';
+import { formatMoney, formatDateTime, formatLabel, formatPercent, formatRelativeTime, PROVIDER_LABELS } from '../../lib/formatters';
 import { StatusBadge, PipelineBadge } from '../common/StatusBadge';
 import { SafetyGateList } from '../common/SafetyGateList';
 import { CheckCircle2, ExternalLink, Layers, Mail, Send, ShieldCheck, X } from 'lucide-react';
@@ -79,7 +79,7 @@ export const CaseIntelligenceModal: React.FC<CaseIntelligenceModalProps> = ({
             </div>
             {detail && (
               <p className="text-[11px] text-slate-400 font-mono mt-1">
-                {formatINR(detail.amount)} · created {formatRelativeTime(detail.created_at)}
+                {formatMoney(detail.amount, detail.currency)} · {PROVIDER_LABELS[detail.provider]} · created {formatRelativeTime(detail.created_at)}
               </p>
             )}
           </div>
@@ -191,7 +191,8 @@ const DecisionTab: React.FC<{ detail: CaseDetail }> = ({ detail }) => {
         <Facts
           title="Payment"
           items={[
-            ['Amount', formatINR(detail.amount)],
+            ['Amount', formatMoney(detail.amount, detail.currency)],
+            ['Provider', PROVIDER_LABELS[detail.provider]],
             ['Method', detail.payment_method ?? '—'],
             ['Failure reason', formatLabel(detail.failure_reason)],
             ['Reference', refs.payment_id ?? refs.subscription_id ?? refs.order_id ?? '—'],
@@ -206,7 +207,7 @@ const DecisionTab: React.FC<{ detail: CaseDetail }> = ({ detail }) => {
             ['Cause', formatLabel(detail.failure_category)],
             ['Recovery score', formatPercent(detail.recoverability, 0)],
             ['Confidence', formatLabel(detail.confidence)],
-            ['Expected net value', formatINR(detail.expected_net_value)],
+            ['Expected net value', formatMoney(detail.expected_net_value, detail.currency)],
             ['Scored by', detail.model_version ?? '—'],
           ]}
         />
@@ -226,13 +227,13 @@ const DecisionTab: React.FC<{ detail: CaseDetail }> = ({ detail }) => {
             <tbody className="divide-y divide-slate-800/60 text-slate-300">
               <tr className="text-white font-semibold">
                 <td className="py-2">{formatLabel(receipt.proposed_action)}</td>
-                <td className="py-2 text-emerald-400">{formatINR(detail.expected_net_value)}</td>
+                <td className="py-2 text-emerald-400">{formatMoney(detail.expected_net_value, detail.currency)}</td>
                 <td className="py-2">Chosen: highest value</td>
               </tr>
               {receipt.alternatives_considered.map((alt) => (
                 <tr key={alt.action}>
                   <td className="py-2">{formatLabel(alt.action)}</td>
-                  <td className="py-2">{formatINR(alt.expected_net_value)}</td>
+                  <td className="py-2">{formatMoney(alt.expected_net_value, detail.currency)}</td>
                   <td className="py-2 text-slate-400">Not chosen</td>
                 </tr>
               ))}

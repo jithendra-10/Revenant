@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { LedgerEntry } from '../../types';
-import { downloadFile, formatDateTime, formatINR, formatLabel, toCSV } from '../../lib/formatters';
+import { downloadFile, formatDateTime, formatINR, formatLabel, formatMoney, PROVIDER_LABELS, toCSV } from '../../lib/formatters';
 import { PipelineBadge } from '../common/StatusBadge';
 import {
   Download,
@@ -30,8 +30,8 @@ export const RecoveryLedgerScreen: React.FC<RecoveryLedgerScreenProps> = ({
     return true;
   });
 
-  const grossRecovered = filteredEntries.reduce((sum, e) => sum + e.recovered_amount, 0);
-  const original = filteredEntries.reduce((sum, e) => sum + e.original_amount, 0);
+  const grossRecovered = filteredEntries.reduce((sum, e) => sum + (e.recovered_amount_inr ?? 0), 0);
+  const original = filteredEntries.reduce((sum, e) => sum + (e.original_amount_inr ?? 0), 0);
   const simulatedCount = filteredEntries.filter((e) => e.status === 'SIMULATED').length;
   const tiles: Array<[string, string, string]> = [
     ['Recovered', formatINR(grossRecovered), `Of ${formatINR(original)} owed on these cases`],
@@ -43,9 +43,9 @@ export const RecoveryLedgerScreen: React.FC<RecoveryLedgerScreenProps> = ({
     downloadFile(
       `revenant_ledger_${Date.now()}.csv`,
       toCSV([
-        ['Ledger ID', 'Case ID', 'Pipeline', 'Payment', 'Original (INR)', 'Recovered (INR)', 'Time', 'Action', 'Source', 'Status'],
+        ['Ledger ID', 'Case ID', 'Provider', 'Pipeline', 'Payment', 'Currency', 'Original', 'Recovered', 'Time', 'Action', 'Source', 'Status'],
         ...filteredEntries.map((e) => [
-          e.id, e.case_id, e.pipeline, e.payment_ref, e.original_amount, e.recovered_amount,
+          e.id, e.case_id, e.provider, e.pipeline, e.payment_ref, e.currency, e.original_amount, e.recovered_amount,
           e.recovery_timestamp, e.action_taken, e.verification_source, e.status,
         ]),
       ]),
@@ -118,6 +118,7 @@ export const RecoveryLedgerScreen: React.FC<RecoveryLedgerScreenProps> = ({
               <tr>
                 <th className="py-2.5 px-3.5">DATE</th>
                 <th className="py-2.5 px-3">CASE</th>
+                <th className="py-2.5 px-3">PROVIDER</th>
                 <th className="py-2.5 px-3">PIPELINE</th>
                 <th className="py-2.5 px-3">ORIGINAL</th>
                 <th className="py-2.5 px-3">RECOVERED</th>
@@ -128,7 +129,7 @@ export const RecoveryLedgerScreen: React.FC<RecoveryLedgerScreenProps> = ({
             <tbody className="divide-y divide-slate-800/80">
               {filteredEntries.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-slate-500">No payments recovered yet.</td>
+                  <td colSpan={8} className="py-10 text-center text-slate-500">No payments recovered yet.</td>
                 </tr>
               )}
               {filteredEntries.map((entry) => {
@@ -147,16 +148,18 @@ export const RecoveryLedgerScreen: React.FC<RecoveryLedgerScreenProps> = ({
                       {entry.case_id}
                     </td>
 
+                    <td className="py-2.5 px-3 text-slate-300">{PROVIDER_LABELS[entry.provider]}</td>
+
                     <td className="py-2.5 px-3">
                       <PipelineBadge pipeline={entry.pipeline} size="sm" />
                     </td>
 
                     <td className="py-2.5 px-3 text-slate-400">
-                      {formatINR(entry.original_amount)}
+                      {formatMoney(entry.original_amount, entry.currency)}
                     </td>
 
                     <td className="py-2.5 px-3 font-bold text-emerald-400">
-                      {formatINR(entry.recovered_amount)}
+                      {formatMoney(entry.recovered_amount, entry.currency)}
                     </td>
 
                     <td className="py-2.5 px-3 text-slate-200 text-[11px]">

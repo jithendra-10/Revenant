@@ -11,6 +11,7 @@ import {
   LedgerEntry,
   PipelineSummary,
   PolicySettings,
+  ProviderName,
   RecoveryCase,
 } from '../types';
 
@@ -42,6 +43,13 @@ async function request<T>(path: string, body?: unknown): Promise<T> {
 
 const id = encodeURIComponent;
 
+/** Demo amounts, in the smallest unit of the currency each provider mostly handles. */
+const INR = { PAYMENT_FAILURE: 480000, CHECKOUT_ABANDONMENT: 420000, MANDATE_FAILURE: 299900, HIGH_VALUE: 1850000 };
+const USD = { PAYMENT_FAILURE: 4800, CHECKOUT_ABANDONMENT: 4200, MANDATE_FAILURE: 2999, HIGH_VALUE: 18500 };
+
+export const demoMoney = (provider: ProviderName, scenario: DemoScenario) =>
+  provider === 'razorpay' ? { amount: INR[scenario], currency: 'INR' } : { amount: USD[scenario], currency: 'USD' };
+
 export const apiClient = {
   getCases: () => request<RecoveryCase[]>('/cases'),
   getCase: (caseId: string) => request<CaseDetail>(`/cases/${id(caseId)}`),
@@ -65,10 +73,11 @@ export const apiClient = {
   /** Demo only: the customer pays. */
   simulatePayment: (caseId: string) => request<unknown>(`/demo/cases/${id(caseId)}/pay`, {}),
 
-  /** Demo only: creates a case and returns its id. Request amounts are in paise. */
-  async simulateScenario(scenario: DemoScenario): Promise<string> {
+  /** Demo only: creates a case and returns its id. */
+  async simulateScenario(provider: ProviderName, scenario: DemoScenario): Promise<string> {
+    const event = { provider, ...demoMoney(provider, scenario) };
     if (scenario === 'CHECKOUT_ABANDONMENT') {
-      const order = await request<{ order_id: string }>('/demo/orders/create', { amount: 420000 });
+      const order = await request<{ order_id: string }>('/demo/orders/create', event);
       await request('/demo/scanner/run', { force: true });
       const cases = await this.getCases();
       const created = cases.find((c) => c.reference_ids.order_id === order.order_id);
@@ -77,20 +86,17 @@ export const apiClient = {
     }
     const res = scenario === 'MANDATE_FAILURE'
       ? await request<{ case_id: string }>('/demo/mandates/fail', {
-          amount: 299900,
-          error_code: 'BAD_REQUEST_ERROR',
+          ...event,
           error_reason: 'insufficient_balance',
         })
-      : await request<{ case_id: string }>('/demo/events/replay', {
-          amount: scenario === 'HIGH_VALUE' ? 1850000 : 480000,
-        });
+      : await request<{ case_id: string }>('/demo/events/replay', event);
     return res.case_id;
   },
 
   /** Demo only: sends one event twice and returns the status of the second. */
-  async simulateDuplicateWebhook(): Promise<string> {
+  async simulateDuplicateWebhook(provider: ProviderName): Promise<string> {
     const event_id = `evt_demo_dup_${Date.now()}`;
-    await request('/demo/webhook/duplicate', { event_id });
-    return (await request<{ status: string }>('/demo/webhook/duplicate', { event_id })).status;
+    await request('/demo/webhook/duplicate', { provider, event_id });
+    return (await request<{ status: string }>('/demo/webhook/duplicate', { provider, event_id })).status;
   },
 };

@@ -6,8 +6,10 @@ import pytest
 from app.config import get_settings
 from app.db.models import RecoveryCase
 from app.domain.enums import ActionType, BlockReason, CaseStatus, PipelineType
+from app.providers.base import PaymentProvider
+from app.providers.registry import get_provider, get_simulator
+from app.providers.simulated import SimulatedFailure
 from app.services import safety_gate
-from app.services.razorpay_gateway import MockRazorpayGateway
 
 
 def make_case(**overrides) -> RecoveryCase:
@@ -30,12 +32,15 @@ def make_case(**overrides) -> RecoveryCase:
     return RecoveryCase(**defaults)
 
 
-def make_gateway(payment_id: str, **fields) -> MockRazorpayGateway:
-    gateway = MockRazorpayGateway()
-    seed_fields = {"status": "failed", "amount": 480000}
-    seed_fields.update(fields)
-    gateway.seed_payment(payment_id, **seed_fields)
-    return gateway
+def make_provider(payment_id: str, *, status: str = "failed", amount: int = 480000) -> PaymentProvider:
+    simulator = get_simulator("razorpay")
+    if status == "captured":
+        simulator.pay(payment_id=payment_id, amount=amount, currency="INR")
+    else:
+        simulator.fail_payment(
+            SimulatedFailure("otp_not_completed"), payment_id=payment_id, amount=amount, currency="INR"
+        )
+    return get_provider("razorpay")
 
 
 DAYTIME_UTC = datetime(2026, 1, 1, 5, 0, tzinfo=timezone.utc)  # 10:30 IST
@@ -43,9 +48,9 @@ DAYTIME_UTC = datetime(2026, 1, 1, 5, 0, tzinfo=timezone.utc)  # 10:30 IST
 
 def test_sg01_blocks_already_captured_payment():
     case = make_case()
-    gateway = make_gateway(case.payment_id, status="captured")
+    provider = make_provider(case.payment_id, status="captured")
     result = safety_gate.evaluate(
-        case, ActionType.CREATE_PAYMENT_LINK, gateway=gateway, settings=get_settings(), now=DAYTIME_UTC
+        case, ActionType.CREATE_PAYMENT_LINK, provider=provider, settings=get_settings(), now=DAYTIME_UTC
     )
     assert result.allowed is False
     assert result.block_reason == BlockReason.PAYMENT_ALREADY_CAPTURED
@@ -53,9 +58,9 @@ def test_sg01_blocks_already_captured_payment():
 
 def test_sg02_blocks_contact_limit_exceeded():
     case = make_case(contact_count=2)
-    gateway = make_gateway(case.payment_id)
+    provider = make_provider(case.payment_id)
     result = safety_gate.evaluate(
-        case, ActionType.SEND_EMAIL_RECOVERY, gateway=gateway, settings=get_settings(), now=DAYTIME_UTC
+        case, ActionType.SEND_EMAIL_RECOVERY, provider=provider, settings=get_settings(), now=DAYTIME_UTC
     )
     assert result.allowed is False
     assert result.block_reason == BlockReason.CONTACT_LIMIT_EXCEEDED
@@ -63,9 +68,9 @@ def test_sg02_blocks_contact_limit_exceeded():
 
 def test_sg03_blocks_opted_out_customer():
     case = make_case(opt_out=True)
-    gateway = make_gateway(case.payment_id)
+    provider = make_provider(case.payment_id)
     result = safety_gate.evaluate(
-        case, ActionType.SEND_EMAIL_RECOVERY, gateway=gateway, settings=get_settings(), now=DAYTIME_UTC
+        case, ActionType.SEND_EMAIL_RECOVERY, provider=provider, settings=get_settings(), now=DAYTIME_UTC
     )
     assert result.allowed is False
     assert result.block_reason == BlockReason.CUSTOMER_OPTED_OUT
@@ -73,12 +78,12 @@ def test_sg03_blocks_opted_out_customer():
 
 def test_sg04_blocks_during_quiet_hours():
     case = make_case()
-    gateway = make_gateway(case.payment_id)
+    provider = make_provider(case.payment_id)
     quiet_now = datetime(2026, 1, 1, 18, 0, tzinfo=timezone.utc)  # 23:30 IST
     result = safety_gate.evaluate(
         case,
         ActionType.SEND_EMAIL_RECOVERY,
-        gateway=gateway,
+        provider=provider,
         settings=get_settings().model_copy(update={"quiet_hours_start": "22:00", "quiet_hours_end": "08:00"}),
         now=quiet_now,
     )
@@ -89,9 +94,9 @@ def test_sg04_blocks_during_quiet_hours():
 
 def test_sg05_blocks_duplicate_active_link():
     case = make_case(active_payment_link_id="plink_test_123")
-    gateway = make_gateway(case.payment_id)
+    provider = make_provider(case.payment_id)
     result = safety_gate.evaluate(
-        case, ActionType.CREATE_PAYMENT_LINK, gateway=gateway, settings=get_settings(), now=DAYTIME_UTC
+        case, ActionType.CREATE_PAYMENT_LINK, provider=provider, settings=get_settings(), now=DAYTIME_UTC
     )
     assert result.allowed is False
     assert result.block_reason == BlockReason.ACTIVE_LINK_EXISTS
@@ -99,9 +104,9 @@ def test_sg05_blocks_duplicate_active_link():
 
 def test_sg06_requires_approval_for_high_value_case():
     case = make_case(amount=1500000, recoverability_score=0.82)
-    gateway = make_gateway(case.payment_id, amount=1500000)
+    provider = make_provider(case.payment_id, amount=1500000)
     result = safety_gate.evaluate(
-        case, ActionType.CREATE_PAYMENT_LINK, gateway=gateway, settings=get_settings(), now=DAYTIME_UTC
+        case, ActionType.CREATE_PAYMENT_LINK, provider=provider, settings=get_settings(), now=DAYTIME_UTC
     )
     assert result.allowed is False
     assert result.block_reason == BlockReason.APPROVAL_REQUIRED
@@ -110,9 +115,9 @@ def test_sg06_requires_approval_for_high_value_case():
 
 def test_sg07_blocks_low_confidence_case():
     case = make_case(recoverability_score=0.35)
-    gateway = make_gateway(case.payment_id)
+    provider = make_provider(case.payment_id)
     result = safety_gate.evaluate(
-        case, ActionType.CREATE_PAYMENT_LINK, gateway=gateway, settings=get_settings(), now=DAYTIME_UTC
+        case, ActionType.CREATE_PAYMENT_LINK, provider=provider, settings=get_settings(), now=DAYTIME_UTC
     )
     assert result.allowed is False
     assert result.block_reason == BlockReason.CONFIDENCE_BELOW_THRESHOLD
@@ -120,9 +125,9 @@ def test_sg07_blocks_low_confidence_case():
 
 def test_sg08_permits_auto_execution_for_eligible_case():
     case = make_case()
-    gateway = make_gateway(case.payment_id)
+    provider = make_provider(case.payment_id)
     result = safety_gate.evaluate(
-        case, ActionType.CREATE_PAYMENT_LINK, gateway=gateway, settings=get_settings(), now=DAYTIME_UTC
+        case, ActionType.CREATE_PAYMENT_LINK, provider=provider, settings=get_settings(), now=DAYTIME_UTC
     )
     assert result.allowed is True
     assert result.block_reason is None
@@ -130,9 +135,9 @@ def test_sg08_permits_auto_execution_for_eligible_case():
 
 def test_sg09_blocks_disputed_payment():
     case = make_case(dispute_flag=True)
-    gateway = make_gateway(case.payment_id)
+    provider = make_provider(case.payment_id)
     result = safety_gate.evaluate(
-        case, ActionType.CREATE_PAYMENT_LINK, gateway=gateway, settings=get_settings(), now=DAYTIME_UTC
+        case, ActionType.CREATE_PAYMENT_LINK, provider=provider, settings=get_settings(), now=DAYTIME_UTC
     )
     assert result.allowed is False
     assert result.block_reason == BlockReason.PAYMENT_IN_DISPUTE
@@ -140,9 +145,9 @@ def test_sg09_blocks_disputed_payment():
 
 def test_sg10_blocks_link_amount_exceeding_outstanding():
     case = make_case(amount=600000)
-    gateway = make_gateway(case.payment_id, amount=500000)
+    provider = make_provider(case.payment_id, amount=500000)
     result = safety_gate.evaluate(
-        case, ActionType.CREATE_PAYMENT_LINK, gateway=gateway, settings=get_settings(), now=DAYTIME_UTC
+        case, ActionType.CREATE_PAYMENT_LINK, provider=provider, settings=get_settings(), now=DAYTIME_UTC
     )
     assert result.allowed is False
     assert result.block_reason == BlockReason.AMOUNT_EXCEEDS_OUTSTANDING
@@ -154,11 +159,11 @@ NOT_ACTIONABLE = [s for s in CaseStatus if s not in {CaseStatus.ACTION_PROPOSED,
 @pytest.mark.parametrize("status", NOT_ACTIONABLE)
 def test_sg11_blocks_cases_that_are_not_ready_to_act(status):
     case = make_case(status=status.value)
-    gateway = make_gateway(case.payment_id)
+    provider = make_provider(case.payment_id)
     result = safety_gate.evaluate(
         case,
         ActionType.CREATE_PAYMENT_LINK,
-        gateway=gateway,
+        provider=provider,
         settings=get_settings(),
         already_approved=True,
         now=DAYTIME_UTC,

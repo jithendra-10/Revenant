@@ -10,6 +10,7 @@ clearly a business-assumption input, not a measured quantity.
 from dataclasses import dataclass
 
 from app.domain.enums import ActionType
+from app.domain.money import from_inr_paise
 
 # (action_cost_paise, harm_fraction_of_amount, operational_cost_paise, recovery_multiplier)
 _ACTION_ECONOMICS: dict[ActionType, tuple[int, float, int, float]] = {
@@ -43,7 +44,7 @@ class ActionValuation:
         """Stored on the case so the UI can show why an alternative lost."""
         return {
             "action": self.action.value,
-            "expected_net_value": self.expected_net_value,  # paise
+            "expected_net_value": self.expected_net_value,  # smallest unit of the case currency
             "recovery_probability": self.recovery_probability,
         }
 
@@ -54,25 +55,27 @@ def action_cost_paise(action: ActionType) -> int:
     return _ACTION_ECONOMICS.get(action, (0, 0.0, 0, 0.5))[0]
 
 
-def evaluate_action(action: ActionType, *, recoverability_score: float, outstanding_amount: int) -> ActionValuation:
+def evaluate_action(action: ActionType, *, recoverability_score: float, outstanding_amount: int, currency: str = "INR") -> ActionValuation:
     action_cost, harm_fraction, operational_cost, multiplier = _ACTION_ECONOMICS.get(
         action, (0, 0.0, 0, 0.5)
     )
     recovery_probability = min(recoverability_score * multiplier, 1.0)
     expected_harm = harm_fraction * outstanding_amount
-    net_value = (
-        recovery_probability * outstanding_amount - action_cost - expected_harm - operational_cost
-    )
+    # Costs are set in paise. With no rate they are left out; such a case needs approval anyway.
+    costs = from_inr_paise(action_cost + operational_cost, currency) or 0
+    net_value = recovery_probability * outstanding_amount - costs - expected_harm
     return ActionValuation(
         action=action, expected_net_value=round(net_value, 2), recovery_probability=round(recovery_probability, 4)
     )
 
 
 def rank_actions(
-    candidates: list[ActionType], *, recoverability_score: float, outstanding_amount: int
+    candidates: list[ActionType], *, recoverability_score: float, outstanding_amount: int, currency: str = "INR"
 ) -> list[ActionValuation]:
     valuations = [
-        evaluate_action(a, recoverability_score=recoverability_score, outstanding_amount=outstanding_amount)
+        evaluate_action(
+            a, recoverability_score=recoverability_score, outstanding_amount=outstanding_amount, currency=currency
+        )
         for a in candidates
     ]
     return sorted(valuations, key=lambda v: v.expected_net_value, reverse=True)

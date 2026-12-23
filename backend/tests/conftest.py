@@ -27,7 +27,7 @@ import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 import app.ingestion.idempotency as idempotency_module  # noqa: E402
-import app.services.razorpay_gateway as gateway_module  # noqa: E402
+import app.providers.registry as provider_registry  # noqa: E402
 from app.config import get_settings  # noqa: E402
 from app.db import models  # noqa: E402,F401 -- registers tables on Base.metadata; do not remove
 from app.db.session import Base, SessionLocal, engine  # noqa: E402
@@ -43,7 +43,7 @@ def _fresh_state(monkeypatch):
     monkeypatch.setattr(idempotency_module, "get_redis", lambda: fake_redis)
     monkeypatch.setattr(idempotency_module, "_redis_client", None)
 
-    gateway_module._gateway_singleton = None
+    provider_registry.reset()
 
     yield
 

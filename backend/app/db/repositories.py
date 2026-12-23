@@ -18,8 +18,9 @@ from app.db.models import (
     RecoveryLedger,
     TrackedOrder,
 )
-from app.domain.enums import AuditEventType, CaseStatus
+from app.domain.enums import TERMINAL_STATUSES, AuditEventType, CaseStatus, PipelineType
 from app.domain.state_machine import assert_valid_transition
+from app.providers.base import PaymentEvent
 
 
 def record_audit(
@@ -59,7 +60,7 @@ def create_case(db: Session, **fields) -> RecoveryCase:
         case_id=case.id,
         event_type=AuditEventType.CASE_CREATED,
         after_state=case.status,
-        metadata={"pipeline": case.pipeline, "amount": case.amount},
+        metadata={"pipeline": case.pipeline, "provider": case.provider, "amount": case.amount},
     )
     return case
 
@@ -129,18 +130,30 @@ def _status_audit_event(status: CaseStatus) -> AuditEventType:
     return mapping.get(status, AuditEventType.STATUS_CHANGED)
 
 
-def is_event_processed(db: Session, event_id: str) -> bool:
-    existing = db.scalar(select(EventStore).where(EventStore.event_id == event_id))
-    return existing is not None
+def find_case_for_payment(db: Session, event: PaymentEvent) -> RecoveryCase | None:
+    """The case a payment event belongs to. Tried in order: the payment, the
+    order, then the case id our own payment link carried."""
+    cases = select(RecoveryCase).where(RecoveryCase.provider == event.provider)
+    for column, value in ((RecoveryCase.payment_id, event.payment_id), (RecoveryCase.order_id, event.order_id)):
+        if value:
+            case = db.scalar(cases.where(column == value).order_by(RecoveryCase.created_at.desc()).limit(1))
+            if case:
+                return case
+    return db.scalar(cases.where(RecoveryCase.id == event.case_id)) if event.case_id else None
 
 
-def store_event(
-    db: Session, *, event_id: str, event_type: str, payload: dict, case_id: str | None = None
-) -> EventStore:
-    event = EventStore(event_id=event_id, event_type=event_type, payload=payload, case_id=case_id)
-    db.add(event)
-    db.flush()
-    return event
+def find_open_mandate_case(db: Session, event: PaymentEvent) -> RecoveryCase | None:
+    return db.scalar(
+        select(RecoveryCase)
+        .where(
+            RecoveryCase.provider == event.provider,
+            RecoveryCase.subscription_id == event.subscription_id,
+            RecoveryCase.pipeline == PipelineType.MANDATE_FAILURE.value,
+            RecoveryCase.status.not_in([s.value for s in TERMINAL_STATUSES]),
+        )
+        .order_by(RecoveryCase.created_at.desc())
+        .limit(1)
+    )
 
 
 def mark_event_processed(db: Session, event: EventStore, case_id: str | None = None) -> None:
@@ -154,11 +167,13 @@ def record_ledger_entry(
     db: Session,
     *,
     case_id: str,
+    provider: str,
     payment_id: str | None,
     pipeline: str,
     original_amount: int,
     recovered_amount: int,
-    currency: str = "INR",
+    currency: str,
+    verified_by: str,
     action: str | None = None,
     verification_event_id: str | None = None,
     demo_data: bool = True,
@@ -166,8 +181,10 @@ def record_ledger_entry(
 ) -> RecoveryLedger:
     entry = RecoveryLedger(
         case_id=case_id,
+        provider=provider,
         payment_id=payment_id,
         pipeline=pipeline,
+        verified_by=verified_by,
         original_amount=original_amount,
         recovered_amount=recovered_amount,
         currency=currency,
@@ -248,13 +265,15 @@ def now_utc() -> datetime:
 def create_tracked_order(
     db: Session,
     *,
+    provider: str,
     order_id: str,
     amount: int,
-    currency: str = "INR",
+    currency: str,
     customer_email: str | None = None,
     customer_phone: str | None = None,
 ) -> TrackedOrder:
     tracked = TrackedOrder(
+        provider=provider,
         order_id=order_id,
         amount=amount,
         currency=currency,

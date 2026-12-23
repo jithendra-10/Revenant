@@ -6,13 +6,18 @@ import {
   Play,
   SlidersHorizontal,
 } from 'lucide-react';
-import { DemoScenario, NavigationTab } from '../../types';
+import { DemoScenario, NavigationTab, ProviderName } from '../../types';
+import { demoMoney } from '../../services/apiClient';
+import { formatMoney, PROVIDER_LABELS } from '../../lib/formatters';
 
 interface TopBarProps {
   currentTab: NavigationTab;
   demoMode: boolean;
   searchQuery: string;
   onSearchChange: (q: string) => void;
+  providers: ProviderName[];
+  demoProvider: ProviderName;
+  onDemoProviderChange: (provider: ProviderName) => void;
   onTriggerDemo: (scenario: DemoScenario) => void;
   onSimulateCapture: () => void;
   onTestIdempotency: () => void;
@@ -36,11 +41,18 @@ export const TopBar: React.FC<TopBarProps> = ({
   demoMode,
   searchQuery,
   onSearchChange,
+  providers,
+  demoProvider,
+  onDemoProviderChange,
   onTriggerDemo,
   onSimulateCapture,
   onTestIdempotency,
 }) => {
   const [showDemoMenu, setShowDemoMenu] = useState(false);
+  const price = (scenario: DemoScenario) => {
+    const { amount, currency } = demoMoney(demoProvider, scenario);
+    return formatMoney(amount / 100, currency);
+  };
 
   return (
     <header
@@ -93,6 +105,22 @@ export const TopBar: React.FC<TopBarProps> = ({
                 <span className="text-[9px] text-emerald-400 font-mono">DEMO</span>
               </div>
 
+              <div role="group" aria-label="Payment provider" className="flex gap-1 px-1 pb-1">
+                {providers.map((name) => (
+                  <button
+                    key={name}
+                    id={`demo-provider-${name}`}
+                    aria-pressed={name === demoProvider}
+                    onClick={() => onDemoProviderChange(name)}
+                    className={`flex-1 py-1 rounded text-[11px] font-semibold transition ${
+                      name === demoProvider ? 'bg-slate-700 text-white' : 'text-slate-400 hover:bg-slate-800'
+                    }`}
+                  >
+                    {PROVIDER_LABELS[name]}
+                  </button>
+                ))}
+              </div>
+
               <button
                 onClick={() => {
                   onTriggerDemo('PAYMENT_FAILURE');
@@ -103,7 +131,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 <div className="flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full bg-rose-400" />
                   <div>
-                    <div className="font-semibold text-slate-200 text-xs">1. Payment Failure (₹4.8k)</div>
+                    <div className="font-semibold text-slate-200 text-xs">1. Payment Failure ({price('PAYMENT_FAILURE')})</div>
                     <div className="text-[10px] text-slate-400">OTP not completed → Payment link</div>
                   </div>
                 </div>
@@ -120,7 +148,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 <div className="flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full bg-amber-400" />
                   <div>
-                    <div className="font-semibold text-slate-200 text-xs">2. Abandoned Cart (₹4.2k)</div>
+                    <div className="font-semibold text-slate-200 text-xs">2. Abandoned Cart ({price('CHECKOUT_ABANDONMENT')})</div>
                     <div className="text-[10px] text-slate-400">Order created, never paid</div>
                   </div>
                 </div>
@@ -137,7 +165,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 <div className="flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full bg-indigo-400" />
                   <div>
-                    <div className="font-semibold text-slate-200 text-xs">3. Mandate Failure (₹2.9k)</div>
+                    <div className="font-semibold text-slate-200 text-xs">3. Mandate Failure ({price('MANDATE_FAILURE')})</div>
                     <div className="text-[10px] text-slate-400">Low balance → Retry charge</div>
                   </div>
                 </div>
@@ -154,7 +182,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 <div className="flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full bg-amber-400" />
                   <div>
-                    <div className="font-semibold text-slate-200 text-xs">4. High-Value Case (₹18.5k)</div>
+                    <div className="font-semibold text-slate-200 text-xs">4. High-Value Case ({price('HIGH_VALUE')})</div>
                     <div className="text-[10px] text-slate-400">Above the limit → Approval</div>
                   </div>
                 </div>

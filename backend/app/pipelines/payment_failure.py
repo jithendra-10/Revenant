@@ -1,4 +1,4 @@
-"""Pipeline A orchestration (spec section 9): payment.failed -> ... -> RECOVERED.
+"""Pipeline A orchestration (spec section 9): payment failed -> ... -> RECOVERED.
 
 Flow: create case -> enrich (already-paid short-circuit) -> score -> classify
 -> propose action -> Safety Gate -> execute (or approval/escalation).
@@ -9,65 +9,59 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db.models import RecoveryCase
-from app.db.repositories import create_case, record_audit, transition_case
+from app.db.repositories import create_case, find_case_for_payment, record_audit, transition_case
 from app.domain.enums import ActionType, AuditEventType, CaseStatus, PipelineType
 from app.ml.features import build_pipeline_a_features
 from app.ml.pipeline_a_model import score as score_recoverability
 from app.pipelines import base as pipeline_base
+from app.providers.base import PaymentEvent, PaymentLink
+from app.providers.registry import get_provider
 from app.services import payment_links
 from app.services import root_cause as root_cause_service
 from app.services import safety_gate
 from app.services import voice as voice_service
 from app.services.enrichment import enrich_payment_failure
 from app.services.next_best_action import select_next_best_action
-from app.services.razorpay_gateway import MockRazorpayGateway, get_gateway
 
 logger = logging.getLogger(__name__)
 
 
-def handle_payment_failed(db: Session, *, entity: dict) -> RecoveryCase | None:
-    payment_data = (entity.get("payment") or {}).get("entity") or {}
-    payment_id = payment_data.get("id")
-    if not payment_id:
+def handle_payment_failed(db: Session, event: PaymentEvent) -> RecoveryCase | None:
+    if not event.payment_id or not event.amount or not event.currency:
+        logger.warning("%s event %s has no payment or amount; no case opened", event.provider, event.event_id)
         return None
 
-    # In demo mode, seed the mock gateway with the webhook's own data so
-    # later authoritative re-fetches (enrichment, Safety Gate) agree with the
-    # event that created the case, exactly as a real Razorpay payment record
-    # would. If the gateway already knows this payment_id (e.g. it was
-    # pre-seeded as already captured to simulate a delayed/duplicate
-    # webhook), that existing state is authoritative and must not be
-    # overwritten.
-    gateway = get_gateway()
-    if isinstance(gateway, MockRazorpayGateway) and not gateway.has_payment(payment_id):
-        gateway.seed_payment(
-            payment_id,
-            amount=payment_data.get("amount", 480000),
-            currency=payment_data.get("currency", "INR"),
-            order_id=payment_data.get("order_id"),
-            status="failed",
-            method=payment_data.get("method", "upi"),
-            error_code=payment_data.get("error_code"),
-            error_source=payment_data.get("error_source"),
-            error_step=payment_data.get("error_step"),
-            error_reason=payment_data.get("error_reason"),
-        )
+    # A second failed try on the same payment, order or recovery link belongs
+    # to the case that is already there. It must not start more messages.
+    existing = find_case_for_payment(db, event)
+    if existing:
+        return existing
+
+    provider = get_provider(event.provider)
+    if provider.is_subscription_charge(event.payment_id):
+        return None  # the subscription event opens the case
+
+    customer_email = event.customer_email
+    if not customer_email and event.order_id:
+        order = provider.fetch_order(event.order_id)
+        customer_email = order.customer_email if order else None
 
     case = create_case(
         db,
         pipeline=PipelineType.PAYMENT_FAILURE.value,
         status=CaseStatus.DETECTED.value,
-        payment_id=payment_id,
-        order_id=payment_data.get("order_id"),
-        amount=payment_data.get("amount", 0),
-        currency=payment_data.get("currency", "INR"),
-        customer_email=payment_data.get("email"),
-        customer_phone=payment_data.get("contact"),
-        payment_method=payment_data.get("method"),
-        failure_code=payment_data.get("error_code"),
-        failure_source=payment_data.get("error_source"),
-        failure_step=payment_data.get("error_step"),
-        failure_reason=payment_data.get("error_reason"),
+        provider=event.provider,
+        payment_id=event.payment_id,
+        order_id=event.order_id,
+        amount=event.amount,
+        currency=event.currency,
+        customer_email=customer_email,
+        customer_phone=event.customer_phone,
+        payment_method=event.payment_method,
+        failure_code=event.failure.code,
+        failure_source=event.failure.source,
+        failure_step=event.failure.step,
+        failure_reason=event.failure.reason,
     )
 
     run_diagnosis(db, case)
@@ -76,9 +70,9 @@ def handle_payment_failed(db: Session, *, entity: dict) -> RecoveryCase | None:
 
 def run_diagnosis(db: Session, case: RecoveryCase) -> RecoveryCase:
     """DETECTED -> ENRICHED -> DIAGNOSED -> ACTION_PROPOSED (or SUPPRESSED)."""
-    gateway = get_gateway()
+    provider = get_provider(case.provider)
 
-    context = enrich_payment_failure(gateway, payment_id=case.payment_id, order_id=case.order_id)
+    context = enrich_payment_failure(provider, payment_id=case.payment_id, order_id=case.order_id)
     transition_case(db, case, CaseStatus.ENRICHED, metadata={"already_paid": context.already_paid})
 
     if context.already_paid:
@@ -95,8 +89,9 @@ def run_diagnosis(db: Session, case: RecoveryCase) -> RecoveryCase:
     features = build_pipeline_a_features(
         failure_code=case.failure_code,
         failure_source=case.failure_source,
-        payment_method=(context.payment or {}).get("method"),
+        payment_method=case.payment_method,
         amount=case.amount,
+        currency=case.currency,
         num_prior_attempts=context.prior_attempts,
         customer_prior_success_count=context.customer_prior_success_count,
         failed_at=case.created_at,
@@ -135,6 +130,7 @@ def run_diagnosis(db: Session, case: RecoveryCase) -> RecoveryCase:
         root_cause=root_cause_result.category,
         recoverability_score=recoverability.score,
         outstanding_amount=case.amount,
+        currency=case.currency,
     )
     case.recommended_action = nba.recommended_action.value
     case.expected_net_value = nba.expected_net_value
@@ -157,7 +153,7 @@ def run_diagnosis(db: Session, case: RecoveryCase) -> RecoveryCase:
 def execute_case(db: Session, case: RecoveryCase, *, actor: str = "system") -> dict:
     """Run the Safety Gate and, if allowed, execute the recommended action."""
     settings = get_settings()
-    gateway = get_gateway()
+    provider = get_provider(case.provider)
 
     if not case.recommended_action:
         return {"status": "no_action_proposed"}
@@ -166,7 +162,7 @@ def execute_case(db: Session, case: RecoveryCase, *, actor: str = "system") -> d
     def _run() -> dict:
         already_approved = case.status == CaseStatus.ACTION_APPROVED.value
         result = safety_gate.evaluate(
-            case, action, gateway=gateway, settings=settings, already_approved=already_approved
+            case, action, provider=provider, settings=settings, already_approved=already_approved
         )
 
         if not result.allowed:
@@ -175,18 +171,18 @@ def execute_case(db: Session, case: RecoveryCase, *, actor: str = "system") -> d
         record_audit(
             db, case_id=case.id, event_type=AuditEventType.SAFETY_GATE_PASSED, metadata={"checks": result.checks}
         )
-        return _dispatch_action(db, case, action, gateway=gateway, settings=settings, actor=actor)
+        return _dispatch_action(db, case, action, provider=provider, settings=settings, actor=actor)
 
     return pipeline_base.with_execution_lock(case.id, _run)
 
 
 def _gated_generate_voice(
-    db: Session, case: RecoveryCase, *, link_url: str, gateway, settings
+    db: Session, case: RecoveryCase, *, link: PaymentLink, provider, settings
 ) -> dict | None:
     gate_result = safety_gate.evaluate(
         case,
         ActionType.GENERATE_VOICE_MESSAGE,
-        gateway=gateway,
+        provider=provider,
         settings=settings,
         already_approved=case.status == CaseStatus.ACTION_APPROVED.value,
     )
@@ -199,27 +195,27 @@ def _gated_generate_voice(
         )
         return None
     result = voice_service.generate_voice_message(
-        db, case, link_url=link_url, expiry_hours=settings.default_link_expiry_hours
+        db, case, link_url=link.url, expiry_hours=payment_links.hours_left(link)
     )
     record_audit(db, case_id=case.id, event_type=AuditEventType.VOICE_GENERATED, metadata={"status": result["status"]})
     return result
 
 
 def _dispatch_action(
-    db: Session, case: RecoveryCase, action: ActionType, *, gateway, settings, actor: str
+    db: Session, case: RecoveryCase, action: ActionType, *, provider, settings, actor: str
 ) -> dict:
     case.attempt_count += 1
 
     if action == ActionType.CREATE_PAYMENT_LINK:
-        link = payment_links.create_recovery_link(db, case, gateway=gateway, settings=settings)
+        link = payment_links.create_recovery_link(db, case, provider=provider, settings=settings)
         email_result = pipeline_base.gated_send_email(
-            db, case, link_url=link["short_url"], gateway=gateway, settings=settings
+            db, case, link=link, provider=provider, settings=settings
         )
         voice_result = None
-        if case.customer_phone:
+        if case.customer_phone and case.currency == "INR":  # the script is in Hinglish
             try:
                 voice_result = _gated_generate_voice(
-                    db, case, link_url=link["short_url"], gateway=gateway, settings=settings
+                    db, case, link=link, provider=provider, settings=settings
                 )
             except Exception:  # noqa: BLE001 - voice is best-effort, never blocks the case
                 logger.exception("Voice generation failed for case %s; continuing", case.id)
@@ -229,7 +225,7 @@ def _dispatch_action(
             case_id=case.id,
             event_type=AuditEventType.ACTION_EXECUTED,
             actor=actor,
-            metadata={"action": action.value, "link_id": link["id"]},
+            metadata={"action": action.value, "link_id": link.id},
         )
         transition_case(db, case, CaseStatus.ACTION_EXECUTED, actor=actor)
         transition_case(db, case, CaseStatus.PAYMENT_PENDING, actor=actor)
@@ -237,7 +233,7 @@ def _dispatch_action(
         return {
             "status": "executed",
             "action": action.value,
-            "payment_link": link,
+            "payment_link": {"id": link.id, "url": link.url},
             "email": email_result,
             "voice": voice_result,
         }
@@ -254,7 +250,7 @@ def _dispatch_action(
     if action == ActionType.SUGGEST_ALTERNATE_METHOD:
         email_result = None
         if case.customer_email:
-            email_result = pipeline_base.gated_send_email(db, case, link_url=None, gateway=gateway, settings=settings)
+            email_result = pipeline_base.gated_send_email(db, case, link=None, provider=provider, settings=settings)
         record_audit(
             db, case_id=case.id, event_type=AuditEventType.ACTION_EXECUTED, actor=actor, metadata={"action": action.value}
         )

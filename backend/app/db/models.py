@@ -1,12 +1,12 @@
 """SQLAlchemy ORM models (spec sections 7, 20, 24, 25).
 
-Amounts are always stored in the smallest currency unit (paise) and are
+Amounts are always stored in the smallest currency unit (paise, cents) and are
 never treated as authoritative if they arrive from the frontend or an LLM --
-only server-side, Razorpay-verified values may be written here.
+only server-side, provider-verified values may be written here.
 """
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.session import Base
@@ -24,6 +24,7 @@ class RecoveryCase(Base):
 
     pipeline: Mapped[str] = mapped_column(String, nullable=False)
     status: Mapped[str] = mapped_column(String, nullable=False)
+    provider: Mapped[str] = mapped_column(String, nullable=False)  # payment, order and link ids belong to it
 
     merchant_id: Mapped[str] = mapped_column(String, nullable=False, default="demo_merchant")
     customer_id: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -34,7 +35,7 @@ class RecoveryCase(Base):
     order_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
     subscription_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
 
-    amount: Mapped[int] = mapped_column(Integer, nullable=False)  # paise
+    amount: Mapped[int] = mapped_column(Integer, nullable=False)  # smallest unit of `currency`
     currency: Mapped[str] = mapped_column(String, nullable=False, default="INR")
 
     payment_method: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -76,9 +77,12 @@ class EventStore(Base):
     """Idempotency + raw webhook audit record (FR-1, FR-3)."""
 
     __tablename__ = "event_store"
+    # Two providers may use the same event id.
+    __table_args__ = (UniqueConstraint("provider", "event_id", name="uq_event_store_provider_event"),)
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: generate_id("evt"))
-    event_id: Mapped[str] = mapped_column(String, nullable=False, unique=True, index=True)
+    provider: Mapped[str] = mapped_column(String, nullable=False)
+    event_id: Mapped[str] = mapped_column(String, nullable=False)
     event_type: Mapped[str] = mapped_column(String, nullable=False)
     payload: Mapped[dict] = mapped_column(JSON, nullable=False)
     case_id: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -110,13 +114,14 @@ class RecoveryLedger(Base):
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: generate_id("ledger"))
     case_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    provider: Mapped[str] = mapped_column(String, nullable=False)
     payment_id: Mapped[str | None] = mapped_column(String, nullable=True)
     pipeline: Mapped[str] = mapped_column(String, nullable=False)
     original_amount: Mapped[int] = mapped_column(Integer, nullable=False)
     recovered_amount: Mapped[int] = mapped_column(Integer, nullable=False)
     currency: Mapped[str] = mapped_column(String, default="INR")
     action: Mapped[str | None] = mapped_column(String, nullable=True)
-    verified_by: Mapped[str] = mapped_column(String, default="razorpay_webhook")
+    verified_by: Mapped[str] = mapped_column(String, nullable=False)  # e.g. stripe_webhook, stripe_api
     verified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     verification_event_id: Mapped[str | None] = mapped_column(String, nullable=True)
     demo_data: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -199,15 +204,17 @@ class EvaluationRun(Base):
 
 
 class TrackedOrder(Base):
-    """Local order watchlist for Pipeline B (spec section 7.3). Razorpay
-    doesn't push an order-created webhook by default, so abandonment
+    """Local order watchlist for Pipeline B (spec section 7.3). Providers do
+    not reliably announce an order that is never paid, so abandonment
     detection is scan-based against orders we already know about.
     """
 
     __tablename__ = "tracked_orders"
+    __table_args__ = (UniqueConstraint("provider", "order_id", name="uq_tracked_orders_provider_order"),)
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: generate_id("torder"))
-    order_id: Mapped[str] = mapped_column(String, nullable=False, unique=True, index=True)
+    provider: Mapped[str] = mapped_column(String, nullable=False)
+    order_id: Mapped[str] = mapped_column(String, nullable=False)
     merchant_id: Mapped[str] = mapped_column(String, default="demo_merchant")
     amount: Mapped[int] = mapped_column(Integer, nullable=False)
     currency: Mapped[str] = mapped_column(String, default="INR")

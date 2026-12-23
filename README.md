@@ -4,21 +4,21 @@ A payment recovery engine. It detects failed or abandoned payments, picks a reco
 
 **AI explains, rules decide, and people approve large amounts.**
 
-> **Status: demo in progress.** It uses a simulated Razorpay gateway by default and is not ready for real payments. See the [plan](PLAN.md), [progress](PROGRESS.md), and [report with known issues](REPORT.md).
+> **Status: demo in progress.** It works with Razorpay, Stripe and PayPal formats, but only against simulated servers so far, and is not ready for real payments. See the [plan](PLAN.md), [progress](PROGRESS.md), and [report with known issues](REPORT.md).
 
 ## What it handles
 
 | Pipeline | Starts from | Usual action |
 |---|---|---|
-| Payment failure | `payment.failed` webhook | Payment link, wait, or suggest another method |
+| Payment failure | Failed payment webhook | Payment link, wait, or suggest another method |
 | Checkout abandonment | Scan every 15 minutes for unpaid orders | Payment link and email |
 | Mandate failure | Failed subscription charge | Retry the charge or send a link |
 
 ## How it works
 
 ```
-webhook or scan
-   -> verify signature, drop duplicates
+provider webhook or scan
+   -> verify signature, convert to one common event, drop duplicates
    -> score recoverability, find the cause
    -> pick the action with the best expected value
    -> safety gate --> blocked, or sent for human approval
@@ -31,6 +31,21 @@ webhook or scan
 - **Every state change** goes through a fixed state machine and is written to an audit log.
 - **A case is recovered** only after a confirmed payment, never because a link was sent.
 
+## Payment providers
+
+| | Razorpay | Stripe | PayPal |
+|---|---|---|---|
+| Webhook check | HMAC signature | HMAC signature with a time limit | Verified by PayPal's API |
+| Recovery link | Payment link | Checkout Session, at most 24 hours | Invoice, does not expire |
+| Subscription retry | Razorpay retries by itself | Pays the open invoice | Captures the unpaid balance |
+
+Each provider is one adapter in [`providers/`](backend/app/providers) behind the same interface, so the pipelines contain no provider-specific code.
+
+- **Demo mode** (`DEMO_MODE=true`) switches on all three with simulated servers. No keys needed. The simulated servers forget everything when the backend restarts.
+- **Live mode** switches on only the providers whose keys are set. See [`.env.example`](.env.example). It has not been tried on real accounts yet.
+
+**Currencies:** amounts keep their own currency. The approval limit is in rupees and uses the fixed rates in `INR_RATES`.
+
 ## Safety gate
 Checks run in [`safety_gate.py`](backend/app/services/safety_gate.py) before any action:
 
@@ -40,10 +55,10 @@ Checks run in [`safety_gate.py`](backend/app/services/safety_gate.py) before any
 - No dispute, and the customer has not opted out
 - At most 2 contacts per case, and none from 22:00 to 08:00 IST
 - No second active payment link, and the amount is not more than what is owed
-- Subscription is not cancelled or expired
+- Subscription exists and is not paid, cancelled or expired
 - At most 3 attempts, and the case is under 72 hours old
 - Recovery score is at least 0.40
-- Amounts above ₹10,000 need human approval
+- Amounts above ₹10,000, or in a currency with no set rate, need human approval
 
 ## Simulation result
 500 synthetic payment failures, seed 42:
@@ -90,7 +105,7 @@ npm install
 npm run dev
 ```
 
-Console: http://localhost:5173. Use **Simulate event** at the top to create a test case. If the backend is down, the console says so.
+Console: http://localhost:5173. Use **Simulate event** at the top to choose a provider and create a test case. If the backend is down, the console says so.
 
 **Tests:**
 
@@ -105,7 +120,7 @@ The [CI workflow](.github/workflows/ci.yml) runs these, the migrations on Postgr
 
 | Route | Purpose |
 |---|---|
-| `POST /webhooks/razorpay` | Receive signed provider events |
+| `POST /webhooks/{provider}` | Receive signed events from `razorpay`, `stripe` or `paypal` |
 | `GET /cases`, `GET /cases/{id}` | List cases; view one with its decision, actions and history |
 | `POST /cases/{id}/execute`, `/stop`, `/recheck` | Act on a case |
 | `GET /approvals`, `POST /approvals/{id}/approve`, `/reject` | Human approval |
@@ -113,7 +128,7 @@ The [CI workflow](.github/workflows/ci.yml) runs these, the migrations on Postgr
 | `GET /ledger`, `GET /audit` | Recovered payments and audit trail |
 | `GET /metrics/summary`, `/metrics/pipelines` | Live totals |
 | `GET /metrics/evaluation`, `POST /evaluation/run` | Simulation results |
-| `POST /demo/...` | Simulate payments, orders and mandates |
+| `POST /demo/...` | Simulate payments, orders and mandates (demo mode only) |
 
 There is no login yet, so do not expose the API publicly.
 
@@ -126,11 +141,12 @@ There is no login yet, so do not expose the API publicly.
 ```
 backend/app/
   api/          HTTP routes
-  ingestion/    webhooks, signatures, duplicates
+  providers/    Razorpay, Stripe and PayPal adapters, and their simulators
+  ingestion/    webhooks, duplicates, locks
   pipelines/    the three recovery flows
-  services/     safety gate, gateway, scoring value, LLM
+  services/     safety gate, links, scoring value, LLM
   ml/           recovery scoring
   evaluation/   simulation
-  domain/       statuses and state machine
+  domain/       statuses, state machine, currencies
 frontend/src/   operator console
 ```

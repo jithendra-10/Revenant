@@ -12,16 +12,21 @@ from sqlalchemy.orm import Session
 from app.config import Settings
 from app.db.models import RecoveryCase
 from app.db.repositories import record_action
+from app.domain.money import format_money
+from app.providers.base import PaymentLink
+from app.services.payment_links import hours_left
 
 logger = logging.getLogger(__name__)
 
 
-def _render_email(case: RecoveryCase, link_url: str | None, expiry_hours: int) -> tuple[str, str]:
-    amount_formatted = f"₹{case.amount / 100:,.2f}"
+def _render_email(case: RecoveryCase, link: PaymentLink | None) -> tuple[str, str]:
+    amount_formatted = format_money(case.amount, case.currency)
     subject = f"Complete your payment of {amount_formatted}"
+    hours = hours_left(link) if link else None
+    validity = f" (valid for {hours} hours)" if hours else ""
     link_html = (
-        f'<p><a href="{link_url}">Click here to complete payment</a> (valid for {expiry_hours} hours).</p>'
-        if link_url
+        f'<p><a href="{link.url}">Click here to complete payment</a>{validity}.</p>'
+        if link
         else "<p>Please try an alternate payment method to complete your purchase.</p>"
     )
     body = (
@@ -34,9 +39,9 @@ def _render_email(case: RecoveryCase, link_url: str | None, expiry_hours: int) -
 
 
 def send_recovery_email(
-    db: Session, case: RecoveryCase, *, link_url: str | None, settings: Settings
+    db: Session, case: RecoveryCase, *, link: PaymentLink | None, settings: Settings
 ) -> dict:
-    subject, body = _render_email(case, link_url, settings.default_link_expiry_hours)
+    subject, body = _render_email(case, link)
 
     if not settings.resend_api_key:
         result = {"status": "simulated", "reason": "RESEND_API_KEY not configured"}

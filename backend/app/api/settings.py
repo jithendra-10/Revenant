@@ -8,6 +8,7 @@ actually enforced -- never a value the frontend could drift from.
 from fastapi import APIRouter, Depends
 
 from app.config import Settings, get_settings
+from app.providers.registry import available_providers
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
@@ -27,6 +28,8 @@ def get_policy_settings(settings: Settings = Depends(get_settings)):
             "max_case_attempts": settings.max_case_attempts,
             "case_max_age_hours": settings.case_max_age_hours,
             "demo_mode": settings.demo_mode,
+            "providers": available_providers(settings),
+            "inr_rates": settings.inr_rates,
         },
         "meta": {
             "editable": False,

@@ -14,10 +14,11 @@ from app.db.models import RecoveryCase
 from app.db.repositories import record_audit, transition_case
 from app.domain.enums import ActionType, AuditEventType, CaseStatus
 from app.ingestion.idempotency import acquire_lock, release_lock
+from app.providers.base import PaymentLink, PaymentProvider
+from app.providers.registry import get_provider
 from app.services import email as email_service
 from app.services import llm_receipt
 from app.services import safety_gate
-from app.services.razorpay_gateway import RazorpayGateway, get_gateway
 
 logger = logging.getLogger(__name__)
 
@@ -54,12 +55,14 @@ def handle_gate_block(db: Session, case: RecoveryCase, result: safety_gate.Safet
 
 
 def gated_send_email(
-    db: Session, case: RecoveryCase, *, link_url: str | None, gateway: RazorpayGateway, settings: Settings
+    db: Session, case: RecoveryCase, *, link: PaymentLink | None, provider: PaymentProvider, settings: Settings
 ) -> dict | None:
+    if not case.customer_email:
+        return None  # Stripe and PayPal do not always say who the customer is
     gate_result = safety_gate.evaluate(
         case,
         ActionType.SEND_EMAIL_RECOVERY,
-        gateway=gateway,
+        provider=provider,
         settings=settings,
         # The operator approved the whole recovery, not only the link.
         already_approved=case.status == CaseStatus.ACTION_APPROVED.value,
@@ -72,7 +75,7 @@ def gated_send_email(
             metadata={"action": "SEND_EMAIL_RECOVERY", "block_reason": gate_result.block_reason.value},
         )
         return None
-    result = email_service.send_recovery_email(db, case, link_url=link_url, settings=settings)
+    result = email_service.send_recovery_email(db, case, link=link, settings=settings)
     event_type = {
         "sent": AuditEventType.EMAIL_SENT,
         "simulated": AuditEventType.EMAIL_SIMULATED,
@@ -87,10 +90,10 @@ def generate_receipt_best_effort(db: Session, case: RecoveryCase) -> None:
     failure here is logged and swallowed, execution proceeds regardless.
     """
     settings = get_settings()
-    gateway = get_gateway()
     try:
+        provider = get_provider(case.provider)
         action = ActionType(case.recommended_action) if case.recommended_action else None
-        preview = safety_gate.evaluate(case, action, gateway=gateway, settings=settings) if action else None
+        preview = safety_gate.evaluate(case, action, provider=provider, settings=settings) if action else None
         case.approval_required = bool(preview and preview.requires_human_approval)
         policy_checks = dict(preview.checks) if preview else {}
         if preview and preview.block_reason:

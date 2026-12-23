@@ -8,6 +8,12 @@ export function formatINR(rupees: number | null | undefined): string {
   return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(rupees);
 }
 
+/** An amount in its own currency. */
+export function formatMoney(amount: number | null | undefined, currency: string): string {
+  if (currency === 'INR') return formatINR(amount);
+  return amount == null ? MISSING : new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(amount);
+}
+
 /** Takes a fraction: 0.564 -> "56.4%". */
 export function formatPercent(fraction: number | null | undefined, digits = 1): string {
   return fraction == null ? MISSING : `${(fraction * 100).toFixed(digits)}%`;
@@ -66,6 +72,12 @@ export function toCSV(rows: Array<Array<string | number | null>>): string {
     )
     .join('\n');
 }
+
+export const PROVIDER_LABELS: Record<string, string> = {
+  razorpay: 'Razorpay',
+  stripe: 'Stripe',
+  paypal: 'PayPal',
+};
 
 export const PIPELINE_LABELS: Record<string, string> = {
   PAYMENT_FAILURE: 'Payment failure',
