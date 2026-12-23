@@ -21,6 +21,7 @@ from app.ml.pipeline_a_model import score as score_recoverability
 from app.pipelines import base as pipeline_base
 from app.providers.base import PaymentEvent
 from app.providers.registry import get_provider
+from app.services import fraud
 from app.services import root_cause as root_cause_service
 from app.services.enrichment import enrich_payment_failure
 from app.services.next_best_action import select_next_best_action
@@ -37,6 +38,8 @@ def handle_payment_failed(db: Session, event: PaymentEvent) -> RecoveryCase | No
     # to the case that is already there. It must not start more messages.
     existing = find_case_for_payment(db, event)
     if existing:
+        fraud.record_attempt(db, event, existing)
+        fraud.recheck_related_cases(db, existing)
         return existing
 
     provider = get_provider(event.provider)
@@ -70,7 +73,9 @@ def handle_payment_failed(db: Session, event: PaymentEvent) -> RecoveryCase | No
         failure_reason=event.failure.reason,
     )
 
+    fraud.record_attempt(db, event, case)
     run_diagnosis(db, case)
+    fraud.recheck_related_cases(db, case)
     return case
 
 

@@ -8,15 +8,15 @@ Updated after every change. Newest entry first. The plan is in [PLAN.md](PLAN.md
 |---|---|
 | 1. Make it work and make it honest | Code finished and CI passing; key revocation left |
 | 2. Support any payment provider | Merged, CI passing; test on real sandboxes left |
-| 3. Make it safe with money | Code finished; not in CI yet |
-| 4. Fraud risk check | Not started |
+| 3. Make it safe with money | Merged, CI passing |
+| 4. Fraud risk check | Code finished; not in CI yet |
 | 5. Finance-grade controls | Not started |
 | 6. Recovery model | Not started |
 | 7. Prove it | Not started |
 
-**Tests:** 274 pass, 0 fail (2026-12-23, local; Phase 3 has not run in CI yet)
+**Tests:** 306 pass, 0 fail (2026-12-23, local; Phase 4 has not run in CI yet)
 
-**Next:** merge Phase 3, then Phase 4 (fraud risk check).
+**Next:** merge Phase 4, then Phase 5 (login, roles, audit and data protection).
 
 **Waiting on the project owner:**
 - Revoke the exposed LLM key and put a new one in `.env` and `backend/.env`.
@@ -25,6 +25,19 @@ Updated after every change. Newest entry first. The plan is in [PLAN.md](PLAN.md
 ## Log
 
 ### 2026-12-23
+Phase 4, fraud risk check:
+- **Rules** look at recent payment attempts by the same customer or with the same card: many failures, many cards, many customers on one card, one amount failing for many strangers, an unusual amount, and cards the bank reports as stolen.
+- **Safety gate.** Low risk continues. Medium risk waits for a person. High risk is blocked, and nobody can approve it.
+- **Links are taken back.** If later attempts reveal an attack, the links already sent to it are cancelled.
+- **Reasons** are shown on the case, in the approval window and in the audit log. Customer messages are told never to mention fraud.
+- **History.** Every payment attempt is stored, with the card or UPI ID only as a hash. Migration `0005` adds the table.
+- **Demo.** "Simulate event" can run a card-testing attack.
+- **Attack simulation** measures both sides: attacks stopped, and normal customers held up.
+- **Model benchmark** on 283,726 real card payments. It does not decide anything live.
+- Links that must not be paid are now cancelled right after the event, also those of other cases. Before, they waited for the background worker.
+
+Checks: 32 more tests, the simulation with each provider, and the new screens in a browser. The recovery simulation gives the same numbers as before.
+
 Phase 3, safe with money:
 - **Queues in the database.** A webhook is stored and answered at once, then processed. Work that fails is tried again with longer and longer pauses, up to 8 times. After that it is shown in the console, where a person can retry it.
 - **No action twice, none lost.** Each action is saved before the provider is called, and every call carries a key that makes a repeat harmless. A worker that stops halfway loses its claim after 3 minutes and another one continues.
@@ -40,7 +53,7 @@ Phase 3, safe with money:
 - The console shows refunds, disputes, account balances, reconciliation and queued work. The demo can refund and dispute.
 - Migration `0004` adds the new tables and copies earlier recoveries into the new ledger.
 
-Checks: 133 more tests. They stop the process before and after every database commit, repeat events, run several workers on the same event, send 300 random refunds and disputes, and plant errors for reconciliation to find. The new screens were checked in a browser.
+Checks: 133 more tests. They stop the process before and after every database commit, repeat events, run several workers on the same event, send 300 random refunds and disputes, and plant errors for reconciliation to find. The new screens were checked in a browser. CI passed on SQLite and PostgreSQL, and it was merged.
 
 Phase 2, any payment provider:
 - One `PaymentProvider` interface with adapters for Razorpay, Stripe and PayPal. The pipelines no longer read any provider's own format.

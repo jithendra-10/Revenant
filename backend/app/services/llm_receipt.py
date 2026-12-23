@@ -19,7 +19,7 @@ from app.domain.money import format_money
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "v1.3"
+PROMPT_VERSION = "v1.4"
 
 SYSTEM_PROMPT = (
     "You are Revenant's decision-explainer. You receive authoritative structured "
@@ -27,7 +27,8 @@ SYSTEM_PROMPT = (
     "You must NOT change any numeric values, payment states, or policy decisions. All "
     "amounts you see are authoritative and must be reproduced exactly. Do not invent "
     "evidence that is not present in the input. If evidence is insufficient, say so "
-    "explicitly. Respond ONLY with a JSON object with exactly these keys: narrative, "
+    "explicitly. The email and the voice script go to the customer: never mention fraud, "
+    "risk checks or suspicion in them. Respond ONLY with a JSON object with exactly these keys: narrative, "
     "email_subject, email_body, voice_script_hinglish. Do not add or omit keys."
 )
 

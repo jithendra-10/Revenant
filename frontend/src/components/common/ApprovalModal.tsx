@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { RecoveryCase } from '../../types';
 import { formatINR, formatMoney, formatLabel, formatPercent } from '../../lib/formatters';
+import { FraudReasons } from './FraudReasons';
 import { ShieldAlert, CheckCircle, XCircle, X } from 'lucide-react';
 
 interface ApprovalModalProps {
@@ -28,6 +29,7 @@ export const ApprovalModal: React.FC<ApprovalModalProps> = ({
   const [decision, setDecision] = useState<'APPROVE' | 'REJECT'>('APPROVE');
   const [note, setNote] = useState('');
   const isWaiting = caseData.status === 'APPROVAL_REQUIRED';
+  const isAboveLimit = caseData.amount_inr == null || caseData.amount_inr > approvalThreshold;
   const canSubmit = isWaiting && note.trim() !== '';
 
   const confirm = () => {
@@ -58,6 +60,7 @@ export const ApprovalModal: React.FC<ApprovalModalProps> = ({
         </div>
 
         <div className="p-5 space-y-4">
+          {(isAboveLimit || !isWaiting) && (
           <p className="p-3 rounded-md bg-amber-950/30 border border-amber-800/80 text-amber-200 text-xs">
             {isWaiting
               ? caseData.amount_inr == null
@@ -67,6 +70,8 @@ export const ApprovalModal: React.FC<ApprovalModalProps> = ({
                   }. Amounts above ${formatINR(approvalThreshold)} need a person to approve them.`
               : `This case is no longer waiting for approval (${formatLabel(caseData.status)}).`}
           </p>
+          )}
+          <FraudReasons caseData={caseData} />
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             <Fact label="Expected net" value={formatMoney(caseData.expected_net_value, caseData.currency)} />

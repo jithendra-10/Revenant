@@ -189,6 +189,24 @@ export const TopBar: React.FC<TopBarProps> = ({
                 <Play className="w-3 h-3 text-slate-400 group-hover:text-white" />
               </button>
 
+              <button
+                id="btn-demo-card-testing"
+                onClick={() => {
+                  onTriggerDemo('CARD_TESTING');
+                  setShowDemoMenu(false);
+                }}
+                className="w-full text-left px-2.5 py-1.5 rounded-md hover:bg-slate-800 text-xs text-slate-200 flex items-center justify-between group transition"
+              >
+                <div className="flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-rose-400" />
+                  <div>
+                    <div className="font-semibold text-slate-200 text-xs">5. Card Testing (10 × {price('CARD_TESTING')})</div>
+                    <div className="text-[10px] text-slate-400">Ten cards, one customer → Blocked</div>
+                  </div>
+                </div>
+                <Play className="w-3 h-3 text-slate-400 group-hover:text-white" />
+              </button>
+
               <div className="border-t border-slate-800 pt-1 mt-1 space-y-0.5">
                 <button
                   onClick={() => {

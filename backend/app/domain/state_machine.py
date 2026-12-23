@@ -29,7 +29,11 @@ VALID_TRANSITIONS: dict[CaseStatus, set[CaseStatus]] = {
         CaseStatus.STOPPED,
         CaseStatus.ESCALATED,
     },
-    CaseStatus.ACTION_APPROVED: {CaseStatus.ACTION_EXECUTED, CaseStatus.STOPPED},
+    CaseStatus.ACTION_APPROVED: {
+        CaseStatus.ACTION_EXECUTED,
+        CaseStatus.STOPPED,
+        CaseStatus.ESCALATED,  # fraud signs that came up while it waited
+    },
     CaseStatus.ACTION_EXECUTED: {
         CaseStatus.PAYMENT_PENDING,
         CaseStatus.RECOVERED,
@@ -45,6 +49,7 @@ VALID_TRANSITIONS: dict[CaseStatus, set[CaseStatus]] = {
         CaseStatus.MANDATE_RECOVERED,
         CaseStatus.STOPPED,
         CaseStatus.ACTION_PROPOSED,  # that action did not work out; try the next
+        CaseStatus.ESCALATED,  # fraud signs that came up later
     },
     CaseStatus.ESCALATED: {
         CaseStatus.ACTION_PROPOSED,

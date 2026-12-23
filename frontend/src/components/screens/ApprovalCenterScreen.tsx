@@ -23,7 +23,7 @@ export const ApprovalCenterScreen: React.FC<ApprovalCenterScreenProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-4 pb-3 border-b border-slate-800/80">
         <div>
           <h1 className="text-xl font-bold text-white tracking-tight">Approvals</h1>
-          <p className="text-xs text-slate-400 mt-0.5">Actions above {formatINR(approvalThreshold)} wait here for a person.</p>
+          <p className="text-xs text-slate-400 mt-0.5">Actions above {formatINR(approvalThreshold)}, or with a medium fraud risk, wait here for a person.</p>
         </div>
         <div className="px-3 py-1.5 rounded-md bg-[#090D16] border border-slate-800 font-mono text-xs text-slate-400">
           Pending value:{' '}

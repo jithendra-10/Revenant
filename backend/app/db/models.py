@@ -81,6 +81,10 @@ class RecoveryCase(Base):
     opt_out: Mapped[bool] = mapped_column(Boolean, default=False)
     dispute_flag: Mapped[bool] = mapped_column(Boolean, default=False)
 
+    # Set by services/fraud.py. No level means the case is from before that check.
+    fraud_level: Mapped[str | None] = mapped_column(String, nullable=True)
+    fraud_reasons: Mapped[list | None] = mapped_column(JSON, nullable=True)
+
     source_event_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
 
     model_version: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -163,7 +167,7 @@ class DecisionReceipt(Base):
     case_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
     generated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     llm_model: Mapped[str | None] = mapped_column(String, nullable=True)
-    prompt_version: Mapped[str] = mapped_column(String, default="v1.3")
+    prompt_version: Mapped[str] = mapped_column(String, default="v1.4")
 
     evidence_snapshot: Mapped[dict] = mapped_column(JSON, nullable=False)
     recoverability_score: Mapped[float | None] = mapped_column(Float, nullable=True)
@@ -267,6 +271,28 @@ class CustomerContact(Base):
     number: Mapped[int] = mapped_column(Integer, nullable=False)
     action_id: Mapped[str] = mapped_column(String, nullable=False, unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PaymentAttempt(Base):
+    """Every payment attempt we hear of, for the fraud rules. The card or UPI id
+    is stored only as a hash."""
+
+    __tablename__ = "payment_attempts"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: generate_id("try"))
+    provider: Mapped[str] = mapped_column(String, nullable=False)
+    payment_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    case_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    email_key: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    phone_key: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    instrument_key: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    amount: Mapped[int] = mapped_column(Integer, nullable=False)  # smallest unit of `currency`
+    currency: Mapped[str] = mapped_column(String, nullable=False)
+    captured: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    failure_code: Mapped[str | None] = mapped_column(String, nullable=True)
+    failure_reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    outage: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)  # failed, but not by the customer
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
 
 
 class LedgerTransaction(Base):

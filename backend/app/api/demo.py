@@ -61,6 +61,10 @@ def _process(db: Session, event: PaymentEvent, *, payload: dict) -> dict:
     return {"data": describe(stored, is_new=is_new), "meta": {"demo_data": True}}
 
 
+def _new_phone() -> str:
+    return f"+9190{uuid.uuid4().int % 10**8:08d}"
+
+
 def _new_customer() -> str:
     """Another person each time: one customer only gets a few messages a day."""
     return f"demo.{uuid.uuid4().hex[:8]}@example.com"
@@ -75,7 +79,8 @@ class ReplayPaymentFailedRequest(DemoRequest):
     error_step: str | None = None
     error_reason: str = "otp_not_completed"
     customer_email: str | None = Field(default_factory=_new_customer)
-    customer_phone: str | None = "+919999999999"
+    customer_phone: str | None = Field(default_factory=_new_phone)
+    card: str | None = None  # any text; the same text is the same card or UPI id
 
 
 @router.post("/events/replay")
@@ -89,8 +94,28 @@ def replay_payment_failed(body: ReplayPaymentFailedRequest, db: Session = Depend
         method=body.method,
         email=body.customer_email,
         phone=body.customer_phone,
+        card=body.card,
     )
     return _deliver(db, body.provider, webhook)
+
+
+@router.post("/fraud/card_testing")
+def simulate_card_testing(body: DemoRequest, db: Session = Depends(get_db)):
+    """Somebody tries ten stolen cards with small payments. Returns the last case."""
+    simulator = get_simulator(body.provider)
+    money = _money(body, simulator, 9900)
+    email, attack = _new_customer(), uuid.uuid4().hex[:8]
+    answers = [
+        _deliver(
+            db,
+            body.provider,
+            simulator.fail_payment(
+                SimulatedFailure("otp_not_completed"), **money, method="card", email=email, card=f"{attack}-{number}"
+            ),
+        )
+        for number in range(10)
+    ]
+    return answers[-1]
 
 
 class CapturePaymentRequest(DemoRequest):
@@ -264,7 +289,7 @@ class MandateFailedRequest(DemoRequest):
     error_code: str | None = None
     error_reason: str = "expired_card"
     customer_email: str | None = Field(default_factory=_new_customer)
-    customer_phone: str | None = "+919999999999"
+    customer_phone: str | None = Field(default_factory=_new_phone)
 
 
 @router.post("/mandates/fail")

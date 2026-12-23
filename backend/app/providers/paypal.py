@@ -10,6 +10,7 @@ paid any number of times.
 import hashlib
 import json
 import time
+from datetime import datetime
 from typing import Any, Mapping
 
 import httpx
@@ -91,6 +92,10 @@ def _money(value: dict | None) -> tuple[int | None, str | None]:
         return None, None
     currency = value.get("currency_code") or value["currency"]  # the second is the older "sale" format
     return to_minor(value.get("value") or value["total"], currency), currency
+
+
+def _epoch(value: str | None) -> int | None:
+    return int(datetime.fromisoformat(value).timestamp()) if value else None
 
 
 def _amount(minor: int, currency: str) -> dict[str, str]:
@@ -181,6 +186,7 @@ class PayPalProvider(PaymentProvider):
             provider=self.name,
             event_id=event_id,
             event_type=event_type,
+            occurred_at=_epoch(body.get("create_time")),
             **self._event_fields(event_type, body.get("resource") or {}),
         )
 

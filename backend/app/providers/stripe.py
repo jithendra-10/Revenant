@@ -150,7 +150,11 @@ class StripeProvider(PaymentProvider):
             raise MalformedEventError("no event id or type")
         obj = (body.get("data") or {}).get("object") or {}
         return PaymentEvent(
-            provider=self.name, event_id=event_id, event_type=event_type, **self._event_fields(event_type, obj)
+            provider=self.name,
+            event_id=event_id,
+            event_type=event_type,
+            occurred_at=body.get("created"),
+            **self._event_fields(event_type, obj),
         )
 
     def _event_fields(self, event_type: str, obj: dict) -> dict[str, Any]:
@@ -168,6 +172,7 @@ class StripeProvider(PaymentProvider):
                 "currency": currency,
                 "payment_method": payment.method,
                 "failure": payment.failure,
+                "instrument": payment.instrument,
                 "customer_email": payment.customer_email,
                 "customer_phone": payment.customer_phone,
             }
@@ -254,6 +259,7 @@ class StripeProvider(PaymentProvider):
             refunded=charge.get("amount_refunded") or 0 if isinstance(charge, dict) else 0,
             method=method.get("type") or next(iter(raw.get("payment_method_types") or []), None),
             failure=_failure(error),
+            instrument=(method.get("card") or {}).get("fingerprint"),
             customer_email=raw.get("receipt_email") or billing.get("email"),
             customer_phone=billing.get("phone"),
         )

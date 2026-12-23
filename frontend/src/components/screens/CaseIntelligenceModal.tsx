@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { CaseDetail, CLOSED_STATUSES, LedgerEntry, RECOVERED_STATUSES } from '../../types';
 import { formatMoney, formatDateTime, formatLabel, formatPercent, formatRelativeTime, PROVIDER_LABELS } from '../../lib/formatters';
 import { StatusBadge, PipelineBadge } from '../common/StatusBadge';
+import { FraudReasons } from '../common/FraudReasons';
 import { SafetyGateList } from '../common/SafetyGateList';
 import { CheckCircle2, ExternalLink, Layers, Mail, Send, ShieldCheck, X } from 'lucide-react';
 
@@ -223,6 +224,7 @@ const DecisionTab: React.FC<{ detail: CaseDetail }> = ({ detail }) => {
             ['Reference', refs.payment_id ?? refs.subscription_id ?? refs.order_id ?? '—'],
             ['Customer', detail.customer.masked_email ?? detail.customer.masked_phone ?? '—'],
             ['Contacted', `${detail.contact_count} of ${detail.max_contacts} times`],
+            ['Fraud risk', formatLabel(detail.fraud_level)],
             ['Dispute', detail.customer.disputed ? 'Yes: recovery is paused' : 'None'],
           ]}
         />
@@ -238,6 +240,8 @@ const DecisionTab: React.FC<{ detail: CaseDetail }> = ({ detail }) => {
           ]}
         />
       </div>
+
+      <FraudReasons caseData={detail} />
 
       {receipt && receipt.alternatives_considered.length > 0 && (
         <div className={PANEL}>
