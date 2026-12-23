@@ -1,6 +1,6 @@
 import React from 'react';
 import { RecoveryCase } from '../../types';
-import { formatINR, formatLabel, formatPercent, formatRelativeTime } from '../../lib/formatters';
+import { formatINR, formatMoney, formatLabel, formatPercent, formatRelativeTime } from '../../lib/formatters';
 import { ShieldCheck } from 'lucide-react';
 
 interface ApprovalCenterScreenProps {
@@ -27,7 +27,7 @@ export const ApprovalCenterScreen: React.FC<ApprovalCenterScreenProps> = ({
         </div>
         <div className="px-3 py-1.5 rounded-md bg-[#090D16] border border-slate-800 font-mono text-xs text-slate-400">
           Pending value:{' '}
-          <span className="font-bold text-amber-400 text-sm">{formatINR(pending.reduce((sum, c) => sum + c.amount, 0))}</span>
+          <span className="font-bold text-amber-400 text-sm">{formatINR(pending.reduce((sum, c) => sum + (c.amount_inr ?? 0), 0))}</span>
         </div>
       </div>
 
@@ -55,7 +55,7 @@ export const ApprovalCenterScreen: React.FC<ApprovalCenterScreenProps> = ({
                   className="hover:bg-slate-800/40 cursor-pointer"
                 >
                   <td className="py-2.5 px-3 font-bold text-white text-[11px]">{c.id}</td>
-                  <td className="py-2.5 px-3 font-bold text-amber-300">{formatINR(c.amount)}</td>
+                  <td className="py-2.5 px-3 font-bold text-amber-300">{formatMoney(c.amount, c.currency)}</td>
                   <td className="py-2.5 px-3 text-slate-200">{formatLabel(c.recommended_action)}</td>
                   <td className="py-2.5 px-3 text-slate-300">{formatLabel(c.failure_category)}</td>
                   <td className="py-2.5 px-3 text-slate-200">{formatPercent(c.recoverability, 0)}</td>

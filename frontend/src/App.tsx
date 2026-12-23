@@ -10,6 +10,7 @@ import {
   NavigationTab,
   PipelineSummary,
   PolicySettings,
+  ProviderName,
   RecoveryCase,
 } from './types';
 import { apiClient, ApiError } from './services/apiClient';
@@ -49,6 +50,7 @@ const messageOf = (err: unknown) => (err instanceof Error ? err.message : 'Somet
 export default function App() {
   const [currentTab, setCurrentTab] = useState<NavigationTab>('OVERVIEW');
   const [searchQuery, setSearchQuery] = useState('');
+  const [demoProvider, setDemoProvider] = useState<ProviderName>('razorpay');
 
   const [data, setData] = useState<AppData | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -153,13 +155,13 @@ export default function App() {
 
   const triggerDemo = (scenario: DemoScenario) =>
     run(async () => {
-      openCase(await apiClient.simulateScenario(scenario));
+      openCase(await apiClient.simulateScenario(demoProvider, scenario));
       return 'Simulated event processed.';
     });
 
   const testDuplicate = () =>
     run(async () => {
-      const status = await apiClient.simulateDuplicateWebhook();
+      const status = await apiClient.simulateDuplicateWebhook(demoProvider);
       if (status !== 'duplicate_suppressed') throw new Error(`The duplicate was not ignored (${status}).`);
       return 'The same event was sent twice. The second one was ignored.';
     });
@@ -182,6 +184,9 @@ export default function App() {
           setSearchQuery(q);
           if (q) setCurrentTab('QUEUE');
         }}
+        providers={data?.settings.providers ?? []}
+        demoProvider={demoProvider}
+        onDemoProviderChange={setDemoProvider}
         onTriggerDemo={triggerDemo}
         onSimulateCapture={payWaitingCase}
         onTestIdempotency={testDuplicate}

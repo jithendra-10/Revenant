@@ -12,8 +12,8 @@ What a payments project should cover, and where this one does.
 | Topic | Today | Completed in |
 |---|---|---|
 | Failed payments, abandoned checkouts, subscriptions | Working in the demo | Phase 1 |
-| Webhooks, signatures, duplicate protection | Partly working | Phases 2 and 3 |
-| Multiple payment providers | Missing | Phase 2 |
+| Webhooks, signatures, duplicate protection | Working; no background queue yet | Phases 2 and 3 |
+| Multiple payment providers and currencies | Razorpay, Stripe and PayPal, simulated | Phase 2 |
 | Ledger and reconciliation | Basic ledger only | Phase 3 |
 | Refunds, disputes and chargebacks | Only a dispute flag | Phase 3 |
 | Fraud detection | Missing | Phase 4 |
@@ -40,11 +40,13 @@ What a payments project should cover, and where this one does.
 **Done when:** a new clone runs from the README, the full demo uses real backend data, and all tests pass in CI.
 
 ## Phase 2: Support any payment provider
-- [ ] Rename `RazorpayGateway` to a general `PaymentProvider` interface
-- [ ] Define one internal event format, with a converter per provider
-- [ ] Check Razorpay event names and the event ID location against its docs
-- [ ] Add Stripe and PayPal sandbox adapters
-- [ ] Run one shared test suite against every adapter
+- [x] Rename `RazorpayGateway` to a general `PaymentProvider` interface
+- [x] Define one internal event format, with a converter per provider
+- [x] Check Razorpay event names and the event ID location against its docs
+- [x] Add Stripe and PayPal adapters
+- [x] Run one shared test suite against every adapter
+- [x] Handle currencies other than INR, including the approval limit
+- [ ] Try the adapters on the real provider sandboxes (needs the project owner's test accounts)
 
 **Done when:** the same recovery flow passes for all three providers, with no provider-specific code in the pipelines.
 
@@ -54,7 +56,10 @@ What a payments project should cover, and where this one does.
 - [ ] Commit the intent to act before calling a provider (outbox pattern)
 - [ ] Enforce the 24-hour customer contact limit, and add a cooldown
 - [ ] Retry messages that were blocked by quiet hours
-- [ ] Cancel the payment link at the provider once a payment succeeds
+- [ ] Cancel the payment link at the provider once a payment succeeds, or once the case is closed
+- [ ] When a customer pays a link for a failed subscription charge, settle the provider's own invoice too, so they are not charged twice
+- [ ] Update an open case when the provider stops retrying a subscription
+- [ ] Use quiet hours in the customer's time zone, not only IST
 - [ ] Add a double-entry ledger and daily reconciliation
 - [ ] Handle refunds and partial refunds, so recovered totals go back down
 - [ ] Handle disputes and chargebacks: pause recovery, reverse the ledger entry and track the outcome
@@ -78,7 +83,7 @@ Fraud detection supports recovery; it is not a second product. The question it a
 ## Phase 5: Finance-grade controls
 - [ ] Login and roles (viewer, operator, approver, admin)
 - [ ] Record the logged-in user as the actor, not a name sent by the client
-- [ ] Turn demo endpoints off outside demo mode
+- [x] Turn demo endpoints off outside demo mode (done in Phase 2)
 - [ ] Hash-chain the audit log and add a command to verify it
 - [ ] Protect customer data at rest and in logs
 

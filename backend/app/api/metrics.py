@@ -2,7 +2,8 @@
 
 /summary and /pipelines are computed from this database's own cases.
 /evaluation is the offline batch run on synthetic cases, and says so. Nothing
-here is a typed-in number.
+here is a typed-in number. Totals are in rupees: other currencies are converted
+at the fixed reference rates, and cases with no rate are counted separately.
 """
 from collections import Counter
 from functools import lru_cache
@@ -15,6 +16,7 @@ from app.api.serializers import paise_to_inr
 from app.db.models import AuditLog, RecoveryCase, RecoveryLedger
 from app.db.session import get_db
 from app.domain.enums import TERMINAL_STATUSES, AuditEventType, CaseStatus, PipelineType
+from app.domain.money import to_inr_paise
 from app.evaluation.batch_runner import run_batch
 
 router = APIRouter(prefix="/metrics", tags=["metrics"])
@@ -26,6 +28,11 @@ _ACTED = _RECOVERED | {CaseStatus.ACTION_EXECUTED.value, CaseStatus.PAYMENT_PEND
 
 def _rate(numerator: int, denominator: int) -> float:
     return round(numerator / denominator, 4) if denominator else 0.0
+
+
+def _total_inr(amounts) -> float:
+    """Sum of (amount, currency) pairs in rupees, leaving out unknown currencies."""
+    return paise_to_inr(sum(to_inr_paise(amount or 0, currency) or 0 for amount, currency in amounts))
 
 
 def _case_stats(cases: list) -> dict:
@@ -40,8 +47,8 @@ def _case_stats(cases: list) -> dict:
         "recovered_cases": len(recovered),
         "escalated_cases": len(escalated),
         "approval_required_cases": sum(c.status == CaseStatus.APPROVAL_REQUIRED.value for c in cases),
-        "at_risk_amount": paise_to_inr(sum(c.amount for c in open_cases)),
-        "expected_recovery": paise_to_inr(sum(c.expected_net_value or 0 for c in open_cases)),
+        "at_risk_amount": _total_inr((c.amount, c.currency) for c in open_cases),
+        "expected_recovery": _total_inr((c.expected_net_value, c.currency) for c in open_cases),
         "recovery_rate": _rate(len(recovered), len(cases)),
         "automation_rate": _rate(len(automated), len(cases)),
         "escalation_rate": _rate(len(escalated), len(cases)),
@@ -55,6 +62,7 @@ def _load_cases(db: Session) -> list:
                 RecoveryCase.pipeline,
                 RecoveryCase.status,
                 RecoveryCase.amount,
+                RecoveryCase.currency,
                 RecoveryCase.expected_net_value,
                 RecoveryCase.approval_required,
                 RecoveryCase.failure_category,
@@ -65,7 +73,8 @@ def _load_cases(db: Session) -> list:
 
 @router.get("/summary")
 def get_summary(db: Session = Depends(get_db)):
-    gross_recovered = db.scalar(select(func.coalesce(func.sum(RecoveryLedger.recovered_amount), 0)))
+    cases = _load_cases(db)
+    recovered = db.execute(select(RecoveryLedger.recovered_amount, RecoveryLedger.currency))
     safety_blocks = db.scalar(
         select(func.count())
         .select_from(AuditLog)
@@ -73,8 +82,9 @@ def get_summary(db: Session = Depends(get_db)):
     )
     return {
         "data": {
-            **_case_stats(_load_cases(db)),
-            "gross_recovered_amount": paise_to_inr(gross_recovered),
+            **_case_stats(cases),
+            "gross_recovered_amount": _total_inr(recovered),
+            "cases_without_inr_rate": sum(to_inr_paise(1, c.currency) is None for c in cases),
             "safety_gate_blocks": safety_blocks,
         },
         "meta": {"note": "Totals for every case in this database, not the synthetic evaluation."},
@@ -90,6 +100,7 @@ def get_pipeline_summaries(db: Session = Depends(get_db)):
             select(
                 RecoveryLedger.pipeline,
                 RecoveryLedger.recovered_amount,
+                RecoveryLedger.currency,
                 RecoveryLedger.verified_at,
                 RecoveryCase.created_at,
             ).join(RecoveryCase, RecoveryCase.id == RecoveryLedger.case_id)
@@ -106,7 +117,7 @@ def get_pipeline_summaries(db: Session = Depends(get_db)):
             {
                 "pipeline": pipeline.value,
                 **_case_stats(rows),
-                "recovered_amount": paise_to_inr(sum(e.recovered_amount for e in paid)),
+                "recovered_amount": _total_inr((e.recovered_amount, e.currency) for e in paid),
                 "top_reason": causes.most_common(1)[0][0] if causes else None,
                 "avg_recovery_minutes": round(sum(minutes) / len(minutes), 1) if minutes else None,
             }

@@ -1,6 +1,6 @@
 """Pipeline B orchestration (spec sections 7.3, 10): checkout abandonment.
 
-Razorpay does not push an order-created webhook by default, so detection is
+Providers do not reliably announce an order that is never paid, so detection is
 scan-based: track orders locally (TrackedOrder), then periodically check
 which ones are still unpaid past the abandonment window.
 """
@@ -17,9 +17,11 @@ from app.domain.enums import ActionType, AuditEventType, CaseStatus, PipelineTyp
 from app.ml import pipeline_b_model
 from app.ml.features import build_pipeline_b_features
 from app.pipelines import base as pipeline_base
+from app.pipelines import payment_failure
+from app.providers.base import EventKind, PaymentEvent
+from app.providers.registry import get_provider
 from app.services import expected_value, payment_links, safety_gate
 from app.services.enrichment import enrich_checkout_abandonment
-from app.services.razorpay_gateway import MockRazorpayGateway, get_gateway
 
 logger = logging.getLogger(__name__)
 
@@ -45,16 +47,10 @@ def scan_abandoned_orders(db: Session, *, min_age_minutes: int = 30, max_age_min
     newer_than = now - timedelta(minutes=max_age_minutes)
     older_than = now - timedelta(minutes=min_age_minutes)
 
-    gateway = get_gateway()
     created_case_ids: list[str] = []
 
     for tracked in list_scannable_orders(db, older_than=older_than, newer_than=newer_than):
-        # Same consistency guard as Pipeline A's payment seeding: only seed
-        # if the gateway doesn't already know this order (e.g. fresh process).
-        if isinstance(gateway, MockRazorpayGateway) and not gateway.has_order(tracked.order_id):
-            gateway.seed_order(tracked.order_id, amount=tracked.amount, currency=tracked.currency, status="created")
-
-        context = enrich_checkout_abandonment(gateway, order_id=tracked.order_id)
+        context = enrich_checkout_abandonment(get_provider(tracked.provider), order_id=tracked.order_id)
 
         if context.already_paid:
             tracked.scan_status = "SKIPPED_PAID"
@@ -63,23 +59,27 @@ def scan_abandoned_orders(db: Session, *, min_age_minutes: int = 30, max_age_min
 
         if context.failed_payment is not None:
             tracked.scan_status = "HANDED_OFF_TO_A"
-            db.flush()
-
-            existing_case = db.scalar(
-                select(RecoveryCase).where(RecoveryCase.payment_id == context.failed_payment.get("id"))
+            payment = context.failed_payment
+            # Returns the existing case if the webhook already created one.
+            handed_off_case = payment_failure.handle_payment_failed(
+                db,
+                PaymentEvent(
+                    provider=tracked.provider,
+                    event_id=f"scan_{tracked.id}",
+                    event_type="abandonment_scan",
+                    kind=EventKind.PAYMENT_FAILED,
+                    payment_id=payment.id,
+                    order_id=tracked.order_id,
+                    amount=payment.amount,
+                    currency=payment.currency,
+                    payment_method=payment.method,
+                    failure=payment.failure,
+                    customer_email=payment.customer_email or tracked.customer_email,
+                    customer_phone=payment.customer_phone or tracked.customer_phone,
+                ),
             )
-            if existing_case is not None:
-                # Webhook already created the Pipeline A case; just link it,
-                # never synthesize a duplicate.
-                tracked.case_id = existing_case.id
-            else:
-                from app.pipelines import payment_failure
-
-                handed_off_case = payment_failure.handle_payment_failed(
-                    db, entity={"payment": {"entity": context.failed_payment}}
-                )
-                if handed_off_case:
-                    tracked.case_id = handed_off_case.id
+            if handed_off_case:
+                tracked.case_id = handed_off_case.id
             db.flush()
             continue
 
@@ -97,6 +97,7 @@ def _create_case_and_diagnose(db: Session, tracked: TrackedOrder) -> RecoveryCas
         db,
         pipeline=PipelineType.CHECKOUT_ABANDONMENT.value,
         status=CaseStatus.DETECTED.value,
+        provider=tracked.provider,
         order_id=tracked.order_id,
         amount=tracked.amount,
         currency=tracked.currency,
@@ -114,6 +115,7 @@ def run_diagnosis(db: Session, case: RecoveryCase) -> RecoveryCase:
     features = build_pipeline_b_features(
         order_created_at=case.created_at,
         amount=case.amount,
+        currency=case.currency,
         has_customer_email=bool(case.customer_email),
     )
     result = pipeline_b_model.score(features)
@@ -138,7 +140,10 @@ def run_diagnosis(db: Session, case: RecoveryCase) -> RecoveryCase:
     # Pipeline B always proposes the same bundle (link + email); there's no
     # root-cause branching like Pipeline A, so we go straight to EV scoring.
     valuation = expected_value.evaluate_action(
-        ActionType.CREATE_PAYMENT_LINK, recoverability_score=result.score, outstanding_amount=case.amount
+        ActionType.CREATE_PAYMENT_LINK,
+        recoverability_score=result.score,
+        outstanding_amount=case.amount,
+        currency=case.currency,
     )
     case.recommended_action = ActionType.CREATE_PAYMENT_LINK.value
     case.expected_net_value = valuation.expected_net_value
@@ -160,7 +165,7 @@ def run_diagnosis(db: Session, case: RecoveryCase) -> RecoveryCase:
 
 def execute_case(db: Session, case: RecoveryCase, *, actor: str = "system") -> dict:
     settings = get_settings()
-    gateway = get_gateway()
+    provider = get_provider(case.provider)
 
     if not case.recommended_action:
         return {"status": "no_action_proposed"}
@@ -169,7 +174,7 @@ def execute_case(db: Session, case: RecoveryCase, *, actor: str = "system") -> d
     def _run() -> dict:
         already_approved = case.status == CaseStatus.ACTION_APPROVED.value
         result = safety_gate.evaluate(
-            case, action, gateway=gateway, settings=settings, already_approved=already_approved
+            case, action, provider=provider, settings=settings, already_approved=already_approved
         )
 
         if not result.allowed:
@@ -180,9 +185,9 @@ def execute_case(db: Session, case: RecoveryCase, *, actor: str = "system") -> d
         )
 
         case.attempt_count += 1
-        link = payment_links.create_recovery_link(db, case, gateway=gateway, settings=settings)
+        link = payment_links.create_recovery_link(db, case, provider=provider, settings=settings)
         email_result = pipeline_base.gated_send_email(
-            db, case, link_url=link["short_url"], gateway=gateway, settings=settings
+            db, case, link=link, provider=provider, settings=settings
         )
 
         record_audit(
@@ -190,12 +195,12 @@ def execute_case(db: Session, case: RecoveryCase, *, actor: str = "system") -> d
             case_id=case.id,
             event_type=AuditEventType.ACTION_EXECUTED,
             actor=actor,
-            metadata={"action": action.value, "link_id": link["id"]},
+            metadata={"action": action.value, "link_id": link.id},
         )
         transition_case(db, case, CaseStatus.ACTION_EXECUTED, actor=actor)
         transition_case(db, case, CaseStatus.PAYMENT_PENDING, actor=actor)
         db.flush()
-        return {"status": "executed", "action": action.value, "payment_link": link, "email": email_result}
+        return {"status": "executed", "action": action.value, "payment_link": {"id": link.id, "url": link.url}, "email": email_result}
 
     return pipeline_base.with_execution_lock(case.id, _run)
 

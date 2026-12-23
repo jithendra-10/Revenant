@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { RecoveryCase } from '../../types';
-import { formatINR, formatLabel, formatPercent } from '../../lib/formatters';
+import { formatINR, formatMoney, formatLabel, formatPercent } from '../../lib/formatters';
 import { ShieldAlert, CheckCircle, XCircle, X } from 'lucide-react';
 
 interface ApprovalModalProps {
@@ -60,12 +60,16 @@ export const ApprovalModal: React.FC<ApprovalModalProps> = ({
         <div className="p-5 space-y-4">
           <p className="p-3 rounded-md bg-amber-950/30 border border-amber-800/80 text-amber-200 text-xs">
             {isWaiting
-              ? `This case is for ${formatINR(caseData.amount)}. Amounts above ${formatINR(approvalThreshold)} need a person to approve them.`
+              ? caseData.amount_inr == null
+                ? `This case is for ${formatMoney(caseData.amount, caseData.currency)}. There is no rupee rate for ${caseData.currency}, so a person must approve it.`
+                : `This case is for ${formatMoney(caseData.amount, caseData.currency)}${
+                    caseData.currency === 'INR' ? '' : ` (about ${formatINR(caseData.amount_inr)})`
+                  }. Amounts above ${formatINR(approvalThreshold)} need a person to approve them.`
               : `This case is no longer waiting for approval (${formatLabel(caseData.status)}).`}
           </p>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-            <Fact label="Expected net" value={formatINR(caseData.expected_net_value)} />
+            <Fact label="Expected net" value={formatMoney(caseData.expected_net_value, caseData.currency)} />
             <Fact label="Recovery score" value={formatPercent(caseData.recoverability, 0)} />
             <Fact label="Cause" value={formatLabel(caseData.failure_category)} />
             <Fact label="Proposed action" value={formatLabel(caseData.recommended_action)} />

@@ -14,7 +14,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.api.serializers import receipt_to_dict
-from app.db.repositories import get_receipt
+from app.db.repositories import get_case, get_receipt
 from app.db.session import get_db
 from app.domain.enums import ReceiptStatus
 
@@ -33,7 +33,7 @@ def _get_receipt_or_404(db: Session, receipt_id: str):
 @router.get("/{receipt_id}")
 def get_decision(receipt_id: str, db: Session = Depends(get_db)):
     receipt = _get_receipt_or_404(db, receipt_id)
-    return {"data": receipt_to_dict(receipt)}
+    return {"data": receipt_to_dict(receipt, get_case(db, receipt.case_id).currency)}
 
 
 def _sse(event: str, data: dict) -> str:
@@ -43,7 +43,7 @@ def _sse(event: str, data: dict) -> str:
 @router.get("/{receipt_id}/stream")
 async def stream_decision(receipt_id: str, db: Session = Depends(get_db)):
     receipt = _get_receipt_or_404(db, receipt_id)
-    receipt_payload = receipt_to_dict(receipt)
+    receipt_payload = receipt_to_dict(receipt, get_case(db, receipt.case_id).currency)
 
     async def event_stream():
         yield _sse("start", {"case_id": receipt.case_id, "receipt_id": receipt.id})

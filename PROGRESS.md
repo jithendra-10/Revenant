@@ -7,22 +7,38 @@ Updated after every change. Newest entry first. The plan is in [PLAN.md](PLAN.md
 | Phase | Status |
 |---|---|
 | 1. Make it work and make it honest | Code finished and CI passing; key revocation left |
-| 2. Support any payment provider | Not started |
+| 2. Support any payment provider | Code finished; test on real sandboxes left |
 | 3. Make it safe with money | Not started |
 | 4. Fraud risk check | Not started |
 | 5. Finance-grade controls | Not started |
 | 6. Recovery model | Not started |
 | 7. Prove it | Not started |
 
-**Tests:** 66 pass, 0 fail (2026-12-23)
+**Tests:** 141 pass, 0 fail (2026-12-23, local; Phase 2 has not run in CI yet)
 
-**Next:** merge `phase-1-real-data` into `main`, then Phase 2.
+**Next:** merge Phase 2, then Phase 3.
 
-**Waiting on the project owner:** revoke the exposed LLM key and put a new one in `.env` and `backend/.env`.
+**Waiting on the project owner:**
+- Revoke the exposed LLM key and put a new one in `.env` and `backend/.env`.
+- Create Stripe and PayPal test accounts, to try the adapters on the real sandboxes.
 
 ## Log
 
 ### 2026-12-23
+Phase 2, any payment provider:
+- One `PaymentProvider` interface with adapters for Razorpay, Stripe and PayPal. The pipelines no longer read any provider's own format.
+- Webhooks arrive at `/webhooks/{provider}`. Each adapter checks its provider's own signature.
+- The demo runs the real adapter code. Only the provider's server is simulated.
+- Razorpay corrected against its docs: the event ID comes from the header, and failed subscription charges are `subscription.pending` and `subscription.halted`. The old mandate retry called a function that does not exist; Razorpay retries by itself.
+- Repeated failures of the same payment, order or subscription stay in one case.
+- Amounts keep their own currency. The approval limit and totals use fixed rupee rates, and a currency with no rate always needs approval.
+- Migration `0003` adds the provider to every table that needs it. Existing rows become Razorpay rows.
+- The console shows the provider, formats each currency, and lets you choose a provider in "Simulate event".
+- The demo endpoints now return 404 when demo mode is off.
+- Without Redis, the app waits for it only once every 30 seconds. Before, every action waited about 2 seconds while holding the database, and overlapping requests could fail with "database is locked".
+
+Checks: added 75 tests, most of them one suite run against all three providers, and ran 12 scenarios (4 per provider) in a browser.
+
 Phase 1, backend:
 - Added Alembic migrations. Docker Compose now runs them at startup.
 - The safety gate refuses cases that are stopped, finished or already acted on.

@@ -1,6 +1,6 @@
 import React from 'react';
 import { PolicySettings } from '../../types';
-import { formatINR, formatPercent } from '../../lib/formatters';
+import { formatINR, formatPercent, PROVIDER_LABELS } from '../../lib/formatters';
 import { Lock } from 'lucide-react';
 
 interface SettingsScreenProps {
@@ -18,7 +18,16 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ settings }) => {
     ['No messages between', `${settings.quiet_hours_start} and ${settings.quiet_hours_end} IST`, 'QUIET_HOURS_START, QUIET_HOURS_END'],
     ['Payment link expires after', `${settings.default_link_expiry_hours} hours`, 'DEFAULT_LINK_EXPIRY_HOURS'],
     ['Contacts per customer in 24 hours (not enforced yet)', String(settings.max_contacts_per_customer_24h), 'MAX_CONTACTS_PER_CUSTOMER_24H'],
-    ['Payment provider', settings.demo_mode ? 'Simulated (demo mode)' : 'Razorpay', 'DEMO_MODE'],
+    [
+      'Payment providers',
+      `${settings.providers.map((p) => PROVIDER_LABELS[p]).join(', ') || 'None'}${settings.demo_mode ? ' (simulated)' : ''}`,
+      'DEMO_MODE and provider keys',
+    ],
+    [
+      'Rupee rates for the approval limit',
+      Object.entries(settings.inr_rates).map(([currency, rate]) => `${currency} ${rate}`).join(', '),
+      'INR_RATES',
+    ],
   ];
 
   return (

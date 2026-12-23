@@ -11,8 +11,9 @@ from datetime import datetime, time, timedelta, timezone
 from app.config import Settings
 from app.db.models import RecoveryCase
 from app.domain.enums import ACTIONABLE_STATUSES, ACTIONS_BY_PIPELINE, ActionType, BlockReason, PipelineType
-from app.services.enrichment import recheck_authoritative_state
-from app.services.razorpay_gateway import RazorpayGateway
+from app.domain.money import to_inr_paise
+from app.providers.base import PaymentProvider
+from app.services.enrichment import MANDATE_INELIGIBLE_STATUSES, is_captured
 
 IST_OFFSET = timedelta(hours=5, minutes=30)
 
@@ -62,7 +63,7 @@ def evaluate(
     case: RecoveryCase,
     action: ActionType,
     *,
-    gateway: RazorpayGateway,
+    provider: PaymentProvider,
     settings: Settings,
     already_approved: bool = False,
     now: datetime | None = None,
@@ -81,7 +82,8 @@ def evaluate(
         )
     checks["pipeline_action_compatible"] = True
 
-    already_captured = recheck_authoritative_state(gateway, payment_id=case.payment_id)
+    payment = provider.fetch_payment(case.payment_id) if case.payment_id else None
+    already_captured = is_captured(payment)
     checks["payment_already_captured"] = already_captured
     if already_captured:
         return SafetyGateResult(allowed=False, block_reason=BlockReason.PAYMENT_ALREADY_CAPTURED, checks=checks)
@@ -114,20 +116,16 @@ def evaluate(
             return SafetyGateResult(allowed=False, block_reason=BlockReason.ACTIVE_LINK_EXISTS, checks=checks)
         checks["active_link_exists"] = False
 
-        outstanding = case.amount
-        payment = gateway.fetch_payment(case.payment_id) if case.payment_id else None
-        if payment and payment.get("amount") is not None:
-            outstanding = payment["amount"]
-        if case.amount > outstanding:
+        if payment and case.amount > payment.amount:
             return SafetyGateResult(
                 allowed=False, block_reason=BlockReason.AMOUNT_EXCEEDS_OUTSTANDING, checks=checks
             )
         checks["amount_within_outstanding"] = True
 
     if action == ActionType.RETRY_MANDATE:
-        subscription = gateway.fetch_subscription(case.subscription_id) if case.subscription_id else None
-        subscription_status = (subscription or {}).get("status")
-        if subscription_status in {"cancelled", "expired"}:
+        subscription = provider.fetch_subscription(case.subscription_id) if case.subscription_id else None
+        # Unknown to the provider means its state cannot be confirmed.
+        if not subscription or subscription.last_charge_paid or subscription.status in MANDATE_INELIGIBLE_STATUSES:
             return SafetyGateResult(
                 allowed=False, block_reason=BlockReason.SUBSCRIPTION_INELIGIBLE, checks=checks
             )
@@ -148,7 +146,8 @@ def evaluate(
         )
     checks["recoverability_score"] = case.recoverability_score
 
-    if not already_approved and case.amount > settings.approval_threshold_paise:
+    amount_inr = to_inr_paise(case.amount, case.currency)
+    if not already_approved and (amount_inr is None or amount_inr > settings.approval_threshold_paise):
         return SafetyGateResult(
             allowed=False,
             block_reason=BlockReason.APPROVAL_REQUIRED,

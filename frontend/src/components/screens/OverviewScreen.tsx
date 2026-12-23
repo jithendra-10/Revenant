@@ -1,6 +1,6 @@
 import React from 'react';
 import { AuditEvent, CLOSED_STATUSES, KPISummary, NavigationTab, PipelineSummary, RecoveryCase } from '../../types';
-import { formatDateTime, formatINR, formatLabel, formatPercent, formatRelativeTime, PIPELINE_LABELS } from '../../lib/formatters';
+import { formatDateTime, formatINR, formatMoney, formatLabel, formatPercent, formatRelativeTime, PIPELINE_LABELS } from '../../lib/formatters';
 import { StatusBadge, PipelineBadge } from '../common/StatusBadge';
 import { RefreshCw } from 'lucide-react';
 
@@ -27,11 +27,13 @@ export const OverviewScreen: React.FC<OverviewScreenProps> = ({
 }) => {
   const priority = cases
     .filter((c) => !CLOSED_STATUSES.includes(c.status))
-    .sort((a, b) => (b.expected_net_value ?? 0) - (a.expected_net_value ?? 0))
+    .sort((a, b) => (b.expected_net_value_inr ?? 0) - (a.expected_net_value_inr ?? 0))
     .slice(0, 7);
 
   const tiles: Array<[string, string, string]> = [
-    ['At risk', formatINR(metrics.at_risk_amount), `${metrics.open_cases} open cases`],
+    ['At risk', formatINR(metrics.at_risk_amount), `${metrics.open_cases} open cases${
+      metrics.cases_without_inr_rate ? `, not counting ${metrics.cases_without_inr_rate} with no rupee rate` : ''
+    }`],
     ['Expected recovery', formatINR(metrics.expected_recovery), 'From open cases'],
     ['Recovered', formatINR(metrics.gross_recovered_amount), `${metrics.recovered_cases} cases`],
     ['Recovery rate', formatPercent(metrics.recovery_rate), `Of ${metrics.total_cases} cases`],
@@ -87,9 +89,9 @@ export const OverviewScreen: React.FC<OverviewScreenProps> = ({
                   <tr key={c.id} id={`case-row-${c.id}`} onClick={() => onSelectCase(c.id)} className="hover:bg-slate-800/50 cursor-pointer">
                     <td className="py-2.5 px-3 font-mono font-bold text-slate-100 text-[11px]">{c.id}</td>
                     <td className="py-2.5 px-3"><PipelineBadge pipeline={c.pipeline} size="sm" /></td>
-                    <td className="py-2.5 px-3 font-mono text-white">{formatINR(c.amount)}</td>
+                    <td className="py-2.5 px-3 font-mono text-white">{formatMoney(c.amount, c.currency)}</td>
                     <td className="py-2.5 px-3 font-mono text-slate-200">{formatPercent(c.recoverability, 0)}</td>
-                    <td className="py-2.5 px-3 font-mono text-emerald-400">{formatINR(c.expected_net_value)}</td>
+                    <td className="py-2.5 px-3 font-mono text-emerald-400">{formatMoney(c.expected_net_value, c.currency)}</td>
                     <td className="py-2.5 px-3 text-slate-300">{formatLabel(c.recommended_action)}</td>
                     <td className="py-2.5 px-3"><StatusBadge status={c.status} size="sm" /></td>
                   </tr>

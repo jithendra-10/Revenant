@@ -1,6 +1,6 @@
 import React from 'react';
 import { CaseDetail, RecoveryCase } from '../../types';
-import { downloadFile, formatDateTime, formatINR, formatLabel, formatPercent, PIPELINE_LABELS } from '../../lib/formatters';
+import { downloadFile, formatDateTime, formatMoney, formatLabel, formatPercent, PIPELINE_LABELS, PROVIDER_LABELS } from '../../lib/formatters';
 import { SafetyGateList } from '../common/SafetyGateList';
 import { narrativeFallback } from './CaseIntelligenceModal';
 import { Download } from 'lucide-react';
@@ -56,7 +56,7 @@ export const DecisionReceiptScreen: React.FC<DecisionReceiptScreenProps> = ({
               {!cases.some((c) => c.id === selectedCaseId) && <option value={selectedCaseId ?? ''}>{selectedCaseId ?? 'Choose a case'}</option>}
               {cases.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.id} · {PIPELINE_LABELS[c.pipeline]} · {formatINR(c.amount)}
+                  {c.id} · {PIPELINE_LABELS[c.pipeline]} · {formatMoney(c.amount, c.currency)}
                 </option>
               ))}
             </select>
@@ -92,7 +92,8 @@ export const DecisionReceiptScreen: React.FC<DecisionReceiptScreenProps> = ({
               items={[
                 ['Case', detail.id],
                 ['Pipeline', PIPELINE_LABELS[detail.pipeline]],
-                ['Amount', formatINR(detail.amount)],
+                ['Provider', PROVIDER_LABELS[detail.provider]],
+                ['Amount', formatMoney(detail.amount, detail.currency)],
                 ['Status now', formatLabel(detail.status)],
               ]}
             />
@@ -104,12 +105,12 @@ export const DecisionReceiptScreen: React.FC<DecisionReceiptScreenProps> = ({
                 ['Cause', formatLabel(receipt.failure_category)],
                 ['Recovery score', formatPercent(receipt.recoverability_score, 0)],
                 ['Action', formatLabel(receipt.proposed_action)],
-                ['Expected net value', formatINR(detail.expected_net_value)],
+                ['Expected net value', formatMoney(detail.expected_net_value, detail.currency)],
               ]}
             />
             {receipt.alternatives_considered.map((alt) => (
               <p key={alt.action} className="text-xs text-slate-400">
-                Also considered: {formatLabel(alt.action)}, worth {formatINR(alt.expected_net_value)}
+                Also considered: {formatLabel(alt.action)}, worth {formatMoney(alt.expected_net_value, detail.currency)}
               </p>
             ))}
           </Section>

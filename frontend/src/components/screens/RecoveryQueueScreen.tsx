@@ -4,8 +4,10 @@ import {
   downloadFile,
   formatINR,
   formatLabel,
+  formatMoney,
   formatPercent,
   formatRelativeTime,
+  PROVIDER_LABELS,
   toCSV,
 } from '../../lib/formatters';
 import { StatusBadge, PipelineBadge } from '../common/StatusBadge';
@@ -29,6 +31,7 @@ export const RecoveryQueueScreen: React.FC<RecoveryQueueScreenProps> = ({
   searchQuery,
 }) => {
   const [activeTab, setActiveTab] = useState<string>('ALL');
+  const [selectedProvider, setSelectedProvider] = useState<string>('ALL');
   const [selectedMethod, setSelectedMethod] = useState<string>('ALL');
   const [selectedFailureCategory, setSelectedFailureCategory] = useState<string>('ALL');
   const [selectedAction, setSelectedAction] = useState<string>('ALL');
@@ -85,6 +88,9 @@ export const RecoveryQueueScreen: React.FC<RecoveryQueueScreenProps> = ({
       if (activeTab === 'RECOVERED' && !RECOVERED_STATUSES.includes(c.status)) return false;
       if (activeTab === 'SUPPRESSED' && c.status !== 'SUPPRESSED') return false;
 
+      // Provider
+      if (selectedProvider !== 'ALL' && c.provider !== selectedProvider) return false;
+
       // Payment method
       if (selectedMethod !== 'ALL' && c.payment_method !== selectedMethod) return false;
 
@@ -95,8 +101,10 @@ export const RecoveryQueueScreen: React.FC<RecoveryQueueScreenProps> = ({
       if (selectedAction !== 'ALL' && c.recommended_action !== selectedAction) return false;
 
       // Amount Range
-      if (amountRange === 'AUTOMATIC' && c.amount > approvalThreshold) return false;
-      if (amountRange === 'APPROVAL' && c.amount <= approvalThreshold) return false;
+      // No rupee rate means it always needs approval.
+      const needsApproval = c.amount_inr == null || c.amount_inr > approvalThreshold;
+      if (amountRange === 'AUTOMATIC' && needsApproval) return false;
+      if (amountRange === 'APPROVAL' && !needsApproval) return false;
 
       // Search Query
       if (searchQuery.trim()) {
@@ -110,6 +118,7 @@ export const RecoveryQueueScreen: React.FC<RecoveryQueueScreenProps> = ({
   }, [
     cases,
     activeTab,
+    selectedProvider,
     selectedMethod,
     selectedFailureCategory,
     selectedAction,
@@ -120,8 +129,8 @@ export const RecoveryQueueScreen: React.FC<RecoveryQueueScreenProps> = ({
 
   const sortedCases = useMemo(() => {
     return [...filteredCases].sort((a, b) => {
-      if (sortBy === 'EV') return (b.expected_net_value ?? 0) - (a.expected_net_value ?? 0);
-      if (sortBy === 'AMOUNT') return b.amount - a.amount;
+      if (sortBy === 'EV') return (b.expected_net_value_inr ?? 0) - (a.expected_net_value_inr ?? 0);
+      if (sortBy === 'AMOUNT') return (b.amount_inr ?? 0) - (a.amount_inr ?? 0);
       if (sortBy === 'SCORE') return (b.recoverability ?? 0) - (a.recoverability ?? 0);
       if (sortBy === 'AGE') return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
       return 0;
@@ -131,6 +140,7 @@ export const RecoveryQueueScreen: React.FC<RecoveryQueueScreenProps> = ({
   // Offer only the values that are present, so no filter is a dead end.
   const distinct = (pick: (c: RecoveryCase) => string | null): string[] =>
     Array.from(new Set<string>(cases.map(pick).filter((v) => v !== null))).sort();
+  const providers = distinct((c) => c.provider);
   const methods = distinct((c) => c.payment_method);
   const causes = distinct((c) => c.failure_category);
   const actions = distinct((c) => c.recommended_action);
@@ -139,9 +149,9 @@ export const RecoveryQueueScreen: React.FC<RecoveryQueueScreenProps> = ({
     downloadFile(
       `revenant_cases_${Date.now()}.csv`,
       toCSV([
-        ['Case ID', 'Pipeline', 'Customer', 'Amount (INR)', 'Score', 'Expected value', 'Cause', 'Action', 'Status', 'Created at'],
+        ['Case ID', 'Provider', 'Pipeline', 'Customer', 'Currency', 'Amount', 'Score', 'Expected value', 'Cause', 'Action', 'Status', 'Created at'],
         ...sortedCases.map((c) => [
-          c.id, c.pipeline, c.customer.masked_email, c.amount, c.recoverability, c.expected_net_value,
+          c.id, c.provider, c.pipeline, c.customer.masked_email, c.currency, c.amount, c.recoverability, c.expected_net_value,
           c.failure_category, c.recommended_action, c.status, c.created_at,
         ]),
       ]),
@@ -185,6 +195,18 @@ export const RecoveryQueueScreen: React.FC<RecoveryQueueScreenProps> = ({
             <Filter className="w-3.5 h-3.5" />
             <span>Filters:</span>
           </div>
+
+          {/* Provider */}
+          <select
+            value={selectedProvider}
+            onChange={(e) => setSelectedProvider(e.target.value)}
+            className="bg-slate-900 border border-slate-800 rounded-md px-2 py-1 text-slate-300 focus:outline-none focus:border-slate-600 cursor-pointer text-xs font-medium"
+          >
+            <option value="ALL">Provider: All</option>
+            {providers.map((v) => (
+              <option key={v} value={v}>{PROVIDER_LABELS[v]}</option>
+            ))}
+          </select>
 
           {/* Payment Method Selector */}
           <select
@@ -268,6 +290,7 @@ export const RecoveryQueueScreen: React.FC<RecoveryQueueScreenProps> = ({
             <thead className="bg-[#090D16] text-slate-400 uppercase tracking-wider font-semibold border-b border-slate-800 text-[10px] font-mono">
               <tr>
                 <th className="py-2.5 px-3.5">Case ID</th>
+                <th className="py-2.5 px-3">Provider</th>
                 <th className="py-2.5 px-3">Pipeline</th>
                 <th className="py-2.5 px-3">Customer Identifier</th>
                 <th className="py-2.5 px-3">Amount</th>
@@ -282,7 +305,7 @@ export const RecoveryQueueScreen: React.FC<RecoveryQueueScreenProps> = ({
             <tbody className="divide-y divide-slate-800/60 font-sans">
               {sortedCases.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="py-12 text-center text-slate-500 font-mono text-xs">
+                  <td colSpan={11} className="py-12 text-center text-slate-500 font-mono text-xs">
                     No cases match the selected filters or search criteria.
                   </td>
                 </tr>
@@ -298,6 +321,8 @@ export const RecoveryQueueScreen: React.FC<RecoveryQueueScreenProps> = ({
                       {c.id}
                     </td>
 
+                    <td className="py-2.5 px-3 text-slate-300">{PROVIDER_LABELS[c.provider]}</td>
+
                     <td className="py-2.5 px-3">
                       <PipelineBadge pipeline={c.pipeline} size="sm" />
                     </td>
@@ -309,7 +334,7 @@ export const RecoveryQueueScreen: React.FC<RecoveryQueueScreenProps> = ({
                     </td>
 
                     <td className="py-2.5 px-3 font-mono font-semibold text-white">
-                      {formatINR(c.amount)}
+                      {formatMoney(c.amount, c.currency)}
                     </td>
 
                     <td className="py-2.5 px-3">
@@ -321,7 +346,7 @@ export const RecoveryQueueScreen: React.FC<RecoveryQueueScreenProps> = ({
                     </td>
 
                     <td className="py-2.5 px-3 font-mono font-semibold text-emerald-400">
-                      {formatINR(c.expected_net_value)}
+                      {formatMoney(c.expected_net_value, c.currency)}
                     </td>
 
                     <td className="py-2.5 px-3">

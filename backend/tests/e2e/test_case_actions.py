@@ -2,7 +2,7 @@
 409, and must not reach the payment provider."""
 import pytest
 
-from app.services.razorpay_gateway import get_gateway
+from app.providers.registry import get_simulator
 
 
 def _fail(client, **fields) -> str:
@@ -21,7 +21,7 @@ def test_stopped_case_cannot_act(client):
 
     assert response.status_code == 409
     assert response.json()["detail"]["error"]["code"] == "CASE_NOT_ACTIONABLE"
-    assert get_gateway()._links == {}
+    assert get_simulator("razorpay").links == {}
     events = client.get(f"/cases/{case_id}/events").json()["data"]
     assert events[-1]["event_type"] == "SAFETY_GATE_BLOCKED"  # the attempt is on record
 
@@ -35,14 +35,14 @@ def test_executed_and_recovered_cases_cannot_act_again(client, pay_first):
 
     assert client.post(f"/cases/{case_id}/execute").status_code == 409
     assert _status(client, case_id) == before
-    assert len(get_gateway()._links) == 1
+    assert len(get_simulator("razorpay").links) == 1
 
 
 def test_execute_cannot_skip_approval(client):
     case_id = _fail(client, amount=1500000)
     assert client.post(f"/cases/{case_id}/execute").status_code == 409
     assert _status(client, case_id) == "APPROVAL_REQUIRED"
-    assert get_gateway()._links == {}
+    assert get_simulator("razorpay").links == {}
 
 
 @pytest.mark.parametrize("prefix", ["/cases", "/approvals"])

@@ -1,13 +1,15 @@
 """ORM -> JSON dict serializers for API responses.
 
-Responses use rupees; the database and provider payloads use paise. A value
-that is not known is returned as null -- never replaced with a plausible one.
+Responses use whole currency units (rupees, dollars); the database uses the
+smallest unit. `*_inr` is the value in rupees at the fixed reference rate, or
+null if the currency has no rate. A value that is not known is returned as null -- never replaced with a plausible one.
 """
 from datetime import datetime, timezone
 
 from app.config import Settings, get_settings
 from app.db.models import ActionRecord, AuditLog, DecisionReceipt, RecoveryCase, RecoveryLedger
 from app.domain.enums import AuditEventType, BlockReason
+from app.domain.money import to_inr_paise, to_major
 
 
 def _mask_email(email: str | None) -> str | None:
@@ -41,7 +43,11 @@ def _iso(value: datetime) -> str:
 
 
 def paise_to_inr(paise: float | None) -> float | None:
-    return None if paise is None else round(paise / 100, 2)
+    return to_major(paise, "INR")
+
+
+def _to_inr(amount: float | None, currency: str) -> float | None:
+    return None if amount is None else paise_to_inr(to_inr_paise(amount, currency))
 
 
 # ---------------------------------------------------------------------------
@@ -54,8 +60,10 @@ def case_to_dict(case: RecoveryCase, *, receipt_id: str | None = None, settings:
         "id": case.id,
         "pipeline": case.pipeline,
         "status": case.status,
-        "amount": paise_to_inr(case.amount),
+        "provider": case.provider,
+        "amount": to_major(case.amount, case.currency),
         "currency": case.currency,
+        "amount_inr": _to_inr(case.amount, case.currency),
         "customer": {
             "masked_email": _mask_email(case.customer_email),
             "masked_phone": _mask_phone(case.customer_phone),
@@ -73,7 +81,8 @@ def case_to_dict(case: RecoveryCase, *, receipt_id: str | None = None, settings:
         "failure_category": case.failure_category,
         "failure_reason": case.failure_reason,
         "recommended_action": case.recommended_action,
-        "expected_net_value": paise_to_inr(case.expected_net_value),
+        "expected_net_value": to_major(case.expected_net_value, case.currency),
+        "expected_net_value_inr": _to_inr(case.expected_net_value, case.currency),
         "approval_required": case.approval_required,
         "active_payment_link_id": case.active_payment_link_id,
         "contact_count": case.contact_count,
@@ -99,7 +108,7 @@ def case_detail_to_dict(
         **case_to_dict(case, receipt_id=receipt.id if receipt else None),
         "history": [audit_to_dict(e) for e in events],
         "actions": [action_to_dict(a) for a in actions],
-        "receipt": receipt_to_dict(receipt) if receipt else None,
+        "receipt": receipt_to_dict(receipt, case.currency) if receipt else None,
     }
 
 
@@ -113,7 +122,7 @@ def action_to_dict(action: ActionRecord) -> dict:
         "external_ref": action.external_ref,
         "subject": payload.get("subject"),
         "script": payload.get("script"),
-        "link_url": result.get("short_url"),
+        "link_url": result.get("url") or result.get("short_url"),  # rows from before 0003 use the second
         "note": result.get("reason") or result.get("error"),
         "created_at": _iso(action.created_at),
     }
@@ -142,7 +151,8 @@ def _audit_details(entry: AuditLog) -> str:
         text = f"{entry.before_state} -> {entry.after_state}"
         return f"{text} ({meta['reason']})" if meta.get("reason") else text
     if event == AuditEventType.WEBHOOK_RECEIVED.value:
-        return f"{meta.get('event_type')} received (event {meta.get('event_id')})"
+        source = f" from {meta['provider']}" if meta.get("provider") else ""
+        return f"{meta.get('event_type')} received{source} (event {meta.get('event_id')})"
     if event == AuditEventType.SIGNATURE_VERIFIED.value:
         return f"Event {meta.get('event_id')} accepted as authentic"
     if event == AuditEventType.DUPLICATE_SUPPRESSED.value:
@@ -157,7 +167,7 @@ def _audit_details(entry: AuditLog) -> str:
     if event in {AuditEventType.ACTION_PROPOSED.value, AuditEventType.ACTION_EXECUTED.value}:
         return f"Action: {meta.get('action')}"
     if event == AuditEventType.PAYMENT_CAPTURED.value:
-        return f"Payment {meta.get('payment_id')} confirmed"
+        return f"Payment {meta.get('payment_id') or 'for ' + str(meta.get('subscription_id'))} confirmed"
     if meta.get("reason"):
         return str(meta["reason"])
     return event.replace("_", " ").capitalize()
@@ -189,10 +199,14 @@ def ledger_to_dict(entry: RecoveryLedger) -> dict:
     return {
         "id": entry.id,
         "case_id": entry.case_id,
+        "provider": entry.provider,
         "pipeline": entry.pipeline,
         "payment_ref": entry.payment_id,
-        "original_amount": paise_to_inr(orig),
-        "recovered_amount": paise_to_inr(rec),
+        "currency": entry.currency,
+        "original_amount": to_major(orig, entry.currency),
+        "recovered_amount": to_major(rec, entry.currency),
+        "original_amount_inr": _to_inr(orig, entry.currency),
+        "recovered_amount_inr": _to_inr(rec, entry.currency),
         "recovery_percentage": round(rec / orig * 100, 1) if orig else None,
         "recovery_timestamp": _iso(entry.verified_at),
         "action_taken": entry.action,
@@ -255,7 +269,7 @@ def policy_checks_to_list(checks: dict | None) -> list[dict]:
     return items
 
 
-def _alternatives_to_list(alternatives: list | None) -> list[dict]:
+def _alternatives_to_list(alternatives: list | None, currency: str) -> list[dict]:
     items = []
     for alt in alternatives or []:
         if isinstance(alt, str):  # rows written before values were stored
@@ -263,14 +277,14 @@ def _alternatives_to_list(alternatives: list | None) -> list[dict]:
         items.append(
             {
                 "action": alt["action"],
-                "expected_net_value": paise_to_inr(alt.get("expected_net_value")),
+                "expected_net_value": to_major(alt.get("expected_net_value"), currency),
                 "recovery_probability": alt.get("recovery_probability"),
             }
         )
     return items
 
 
-def receipt_to_dict(receipt: DecisionReceipt) -> dict:
+def receipt_to_dict(receipt: DecisionReceipt, currency: str) -> dict:
     return {
         "receipt_id": receipt.id,
         "case_id": receipt.case_id,
@@ -285,7 +299,7 @@ def receipt_to_dict(receipt: DecisionReceipt) -> dict:
         "recoverability_score": receipt.recoverability_score,
         "failure_category": receipt.failure_category,
         "proposed_action": receipt.proposed_action,
-        "alternatives_considered": _alternatives_to_list(receipt.alternatives_considered),
+        "alternatives_considered": _alternatives_to_list(receipt.alternatives_considered, currency),
         "policy_checks": policy_checks_to_list(receipt.policy_checks),
         "approval_required": receipt.approval_required,
         "narrative": receipt.narrative,

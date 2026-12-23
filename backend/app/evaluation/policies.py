@@ -17,10 +17,10 @@ from app.domain.enums import ActionType, CaseStatus, PipelineType, RootCauseA
 from app.evaluation.dataset import SyntheticCase
 from app.ml import pipeline_a_model
 from app.ml.features import build_pipeline_a_features
+from app.providers.base import PaymentRecord, PaymentStatus
 from app.services import root_cause as root_cause_service
 from app.services import safety_gate
 from app.services.next_best_action import select_next_best_action
-from app.services.razorpay_gateway import MockRazorpayGateway
 
 _CONTACT_ACTIONS = {
     ActionType.CREATE_PAYMENT_LINK,
@@ -106,11 +106,27 @@ def policy_ml_without_guardrails(case: SyntheticCase, *, settings: Settings) -> 
     return PolicyDecision(contacted, action.value if contacted else None, contacted, False, False, violations)
 
 
+class _OnePayment:
+    """All the safety gate asks a provider for in Pipeline A."""
+
+    def __init__(self, payment: PaymentRecord):
+        self._payment = payment
+
+    def fetch_payment(self, _payment_id: str) -> PaymentRecord:
+        return self._payment
+
+
 def policy_revenant_hybrid(case: SyntheticCase, *, settings: Settings) -> PolicyDecision:
     action, score, _category = _real_model_decision(case)
 
-    gateway = MockRazorpayGateway()
-    gateway.seed_payment(case.case_id, amount=case.amount, status="captured" if case.already_paid else "failed")
+    provider = _OnePayment(
+        PaymentRecord(
+            id=case.case_id,
+            status=PaymentStatus.CAPTURED if case.already_paid else PaymentStatus.FAILED,
+            amount=case.amount,
+            currency="INR",
+        )
+    )
 
     case_obj = RecoveryCase(
         id=case.case_id,
@@ -128,7 +144,7 @@ def policy_revenant_hybrid(case: SyntheticCase, *, settings: Settings) -> Policy
         created_at=BATCH_REFERENCE_TIME,
     )
 
-    result = safety_gate.evaluate(case_obj, action, gateway=gateway, settings=settings, now=BATCH_REFERENCE_TIME)
+    result = safety_gate.evaluate(case_obj, action, provider=provider, settings=settings, now=BATCH_REFERENCE_TIME)
 
     if result.allowed:
         contacted = _is_contact_action(action)

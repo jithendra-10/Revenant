@@ -1,11 +1,14 @@
 """Deterministic root-cause classifiers for Pipeline A and Pipeline C
 (spec 12.2).
 
-Rule-based rather than ML-based: the mapping from Razorpay failure codes to
+Rule-based rather than ML-based: the mapping from provider failure codes to
 root cause is well understood domain knowledge, so a transparent rule table
 is both more auditable and more accurate than a trained classifier here.
 Unmatched evidence always falls back to UNKNOWN with low confidence rather
 than guessing (spec principle: "the system must be able to abstain").
+
+The Stripe and PayPal adapters translate their codes into words these rules
+know. Razorpay's own reasons are used as they are.
 """
 from dataclasses import dataclass
 

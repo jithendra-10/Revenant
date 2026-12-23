@@ -84,11 +84,17 @@ def test_mandate_safety_gate_blocks_retry_on_cancelled_subscription():
     from app.config import get_settings
     from app.db.models import RecoveryCase
     from app.domain.enums import ActionType, BlockReason, CaseStatus, PipelineType
+    from app.providers.registry import get_provider, get_simulator
+    from app.providers.simulated import SimulatedFailure
     from app.services import safety_gate
-    from app.services.razorpay_gateway import MockRazorpayGateway
-
-    gateway = MockRazorpayGateway()
-    gateway.seed_subscription("sub_cancelled_test", status="cancelled")
+    
+    get_simulator("razorpay").fail_subscription(
+        SimulatedFailure("insufficient_balance"),
+        subscription_id="sub_cancelled_test",
+        status="cancelled",
+        amount=400000,
+        currency="INR",
+    )
 
     case = RecoveryCase(
         id="case_mandate_test",
@@ -105,6 +111,6 @@ def test_mandate_safety_gate_blocks_retry_on_cancelled_subscription():
         created_at=datetime.now(timezone.utc),
     )
 
-    result = safety_gate.evaluate(case, ActionType.RETRY_MANDATE, gateway=gateway, settings=get_settings())
+    result = safety_gate.evaluate(case, ActionType.RETRY_MANDATE, provider=get_provider("razorpay"), settings=get_settings())
     assert result.allowed is False
     assert result.block_reason == BlockReason.SUBSCRIPTION_INELIGIBLE

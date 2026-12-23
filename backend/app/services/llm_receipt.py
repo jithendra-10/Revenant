@@ -15,6 +15,7 @@ from app.config import Settings
 from app.db.models import DecisionReceipt, RecoveryCase
 from app.db.repositories import record_audit, save_receipt
 from app.domain.enums import AuditEventType, ReceiptStatus
+from app.domain.money import format_money
 
 logger = logging.getLogger(__name__)
 
@@ -31,21 +32,18 @@ SYSTEM_PROMPT = (
 )
 
 
-def _amount_formatted(case: RecoveryCase) -> str:
-    return f"₹{case.amount / 100:,.2f}"
-
-
 def _build_evidence_snapshot(case: RecoveryCase, *, policy_checks: dict) -> dict:
     return {
         "case_id": case.id,
         "pipeline": case.pipeline,
-        "amount_formatted": _amount_formatted(case),
+        "payment_provider": case.provider,
+        "amount_formatted": format_money(case.amount, case.currency),
         "currency": case.currency,
         "failure_category": case.failure_category,
         "failure_reason": case.failure_reason,
         "recoverability_score": case.recoverability_score,
         "recommended_action": case.recommended_action,
-        # Names only: the stored values are in paise and could be misquoted.
+        # Names only: the stored values are in the smallest unit and could be misquoted.
         "alternatives_considered": [a["action"] for a in case.alternatives_considered or []],
         "policy_checks": policy_checks,
         "approval_required": case.approval_required,

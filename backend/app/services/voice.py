@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.db.models import RecoveryCase
 from app.db.repositories import record_action
+from app.domain.money import format_money
 
 logger = logging.getLogger(__name__)
 
@@ -19,7 +20,7 @@ _TEMPLATE = (
     "Namaste {customer_name}! Yeh {merchant_name} ki taraf se ek zaroori sandesh hai. "
     "Aapka {amount} ka payment abhi tak complete nahi hua hai. "
     "Payment karne ke liye, please is link pe click karein: {short_link}. "
-    "Yeh link {expiry_hours} ghante mein expire ho jaega. "
+    "{expiry}"
     "Koi pareshani ho toh {support_phone} pe call karein. Bahut Dhanyavaad!"
 )
 
@@ -34,7 +35,7 @@ def render_script(
     merchant_name: str,
     amount_formatted: str,
     short_link: str,
-    expiry_hours: int,
+    expiry_hours: int | None,
     support_phone: str,
 ) -> str:
     if not customer_name:
@@ -44,15 +45,15 @@ def render_script(
         merchant_name=merchant_name,
         amount=amount_formatted,
         short_link=short_link,
-        expiry_hours=expiry_hours,
+        expiry=f"Yeh link {expiry_hours} ghante mein expire ho jaega. " if expiry_hours else "",
         support_phone=support_phone,
     )
 
 
 def generate_voice_message(
-    db: Session, case: RecoveryCase, *, link_url: str, expiry_hours: int
+    db: Session, case: RecoveryCase, *, link_url: str, expiry_hours: int | None
 ) -> dict:
-    amount_formatted = f"Rs {case.amount / 100:,.2f}"
+    amount_formatted = format_money(case.amount, case.currency).replace("₹", "Rs ")
     script = render_script(
         customer_name=case.customer_id or "Customer",
         merchant_name="Revenant Merchant",
