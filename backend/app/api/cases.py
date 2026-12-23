@@ -17,14 +17,11 @@ from app.db.repositories import (
     transition_case,
 )
 from app.db.session import get_db
-from app.domain.enums import TERMINAL_STATUSES, BlockReason, CaseStatus, PipelineType
+from app.domain.enums import BlockReason, CaseStatus, PipelineType
 from app.pipelines import base as pipeline_base
 from app.pipelines import checkout_abandonment, mandate_failure, payment_failure
-from app.providers.base import EventKind, PaymentEvent
-from app.providers.registry import get_provider
+from app.services import actions, recheck
 from app.services import approval as approval_service
-from app.services import outcome
-from app.services.enrichment import enrich_mandate_failure, is_captured
 
 router = APIRouter(prefix="/cases", tags=["cases"])
 
@@ -46,6 +43,13 @@ class StopRequest(BaseModel):
 
 def _request_id() -> str:
     return uuid.uuid4().hex[:12]
+
+
+def _commit_and_run(db: Session, case_id: str) -> None:
+    """Save the decision, then carry out what it queued."""
+    db.commit()
+    actions.run_case_actions(db, case_id)
+    db.expire_all()
 
 
 def _case_events(db: Session, case_id: str) -> list[AuditLog]:
@@ -92,17 +96,15 @@ def recommend(case_id: str, db: Session = Depends(get_db)):
         mandate_failure.run_diagnosis(db, case)
     else:
         raise api_error(400, "UNSUPPORTED_PIPELINE", f"{case.pipeline} is not implemented")
-    db.commit()
+    _commit_and_run(db, case_id)
     return {"data": case_to_dict(case), "meta": {"request_id": _request_id()}}
 
 
 @router.post("/{case_id}/execute")
 def execute(case_id: str, db: Session = Depends(get_db)):
     case = get_case_or_404(db, case_id)
-    result = pipeline_base.execute_case_for_pipeline(db, case, actor="operator")
-    db.commit()  # keeps the audit row even when the gate refused
-    if result["status"] == "conflict":
-        raise api_error(409, "EXECUTION_IN_PROGRESS", result["message"])
+    result = pipeline_base.execute_case(db, case, actor="operator")
+    _commit_and_run(db, case_id)  # keeps the audit row even when the gate refused
     if result["status"] == "no_action_proposed" or result.get("block_reason") == BlockReason.CASE_NOT_ACTIONABLE.value:
         raise api_error(409, "CASE_NOT_ACTIONABLE", f"No action can run while the case is {case.status}")
     return {"data": {"case": case_to_dict(case), "execution": result}, "meta": {"request_id": _request_id()}}
@@ -113,7 +115,7 @@ def approve(case_id: str, body: ApproveRequest, db: Session = Depends(get_db)):
     case = get_case_or_404(db, case_id)
     require_awaiting_approval(case)
     result = approval_service.approve_case(db, case, actor=body.actor, reason=body.reason)
-    db.commit()
+    _commit_and_run(db, case_id)
     return {"data": {"case": case_to_dict(case), "approval": result}, "meta": {"request_id": _request_id()}}
 
 
@@ -130,47 +132,15 @@ def reject(case_id: str, body: RejectRequest, db: Session = Depends(get_db)):
 def stop(case_id: str, body: StopRequest = StopRequest(), db: Session = Depends(get_db)):
     case = get_case_or_404(db, case_id)
     transition_case(db, case, CaseStatus.STOPPED, actor=body.actor, metadata={"reason": body.reason})
-    db.commit()
+    _commit_and_run(db, case_id)
     return {"data": case_to_dict(case), "meta": {"request_id": _request_id()}}
 
 
 @router.post("/{case_id}/recheck")
-def recheck(case_id: str, db: Session = Depends(get_db)):
+def recheck_payment(case_id: str, db: Session = Depends(get_db)):
     """Asks the provider whether the money has arrived, in case a webhook was missed."""
     case = get_case_or_404(db, case_id)
-    provider = get_provider(case.provider)
-    checked = {"provider": case.provider, "event_id": f"recheck_{_request_id()}", "event_type": "recheck"}
-    verified_by = f"{case.provider}_api"
-
-    if case.status in {s.value for s in TERMINAL_STATUSES}:
-        pass
-    elif case.pipeline == PipelineType.MANDATE_FAILURE.value:
-        context = enrich_mandate_failure(provider, subscription_id=case.subscription_id)
-        if context.already_recovered:
-            subscription = context.subscription
-            event = PaymentEvent(
-                **checked,
-                kind=EventKind.SUBSCRIPTION_CHARGED,
-                payment_id=subscription.last_payment_id,
-                subscription_id=case.subscription_id,
-                amount=subscription.amount,
-                currency=subscription.currency,
-            )
-            outcome.handle_subscription_charged(db, event, verified_by=verified_by)
-    else:
-        payment = provider.fetch_payment(case.payment_id) if case.payment_id else None
-        if not is_captured(payment) and case.order_id:
-            # The customer may have paid the order with another payment.
-            payment = next((p for p in provider.find_payments_for_order(case.order_id) if is_captured(p)), None)
-        if is_captured(payment):
-            event = PaymentEvent(
-                **checked,
-                kind=EventKind.PAYMENT_CAPTURED,
-                payment_id=payment.id,
-                case_id=case.id,
-                amount=payment.amount,
-                currency=payment.currency,
-            )
-            outcome.handle_payment_captured(db, event, verified_by=verified_by)
-    db.commit()
+    if case.status != CaseStatus.SUPPRESSED.value:
+        recheck.recheck_case(db, case)
+    _commit_and_run(db, case_id)
     return {"data": case_to_dict(case), "meta": {"request_id": _request_id()}}

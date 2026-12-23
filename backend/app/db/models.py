@@ -7,7 +7,7 @@ only server-side, provider-verified values may be written here.
 from datetime import datetime, timezone
 
 from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
 from app.utils.ids import generate_id
@@ -17,8 +17,28 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+class QueueFields:
+    """Columns of a table that is also a work queue (see services/work_queue.py)."""
+
+    status: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # A worker that stops without finishing loses its claim at this time.
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class RecoveryCase(Base):
     __tablename__ = "recovery_cases"
+    # Every update checks and raises `version`. If two requests change one case
+    # at the same time, the second fails (StaleDataError) and nothing it did is
+    # saved.
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    __mapper_args__ = {"version_id_col": version}
+
+    # What the case is about, so the database refuses a second case for it.
+    dedupe_key: Mapped[str | None] = mapped_column(String, nullable=True, unique=True)
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: generate_id("case"))
 
@@ -34,6 +54,7 @@ class RecoveryCase(Base):
     payment_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
     order_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
     subscription_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    invoice_id: Mapped[str | None] = mapped_column(String, nullable=True)  # the unpaid subscription invoice
 
     amount: Mapped[int] = mapped_column(Integer, nullable=False)  # smallest unit of `currency`
     currency: Mapped[str] = mapped_column(String, nullable=False, default="INR")
@@ -71,10 +92,12 @@ class RecoveryCase(Base):
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The age limit counts from here when the case had to wait for the provider.
+    clock_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
-class EventStore(Base):
-    """Idempotency + raw webhook audit record (FR-1, FR-3)."""
+class EventStore(QueueFields, Base):
+    """Every webhook once, and the queue it is processed from (FR-1, FR-3)."""
 
     __tablename__ = "event_store"
     # Two providers may use the same event id.
@@ -86,7 +109,8 @@ class EventStore(Base):
     event_type: Mapped[str] = mapped_column(String, nullable=False)
     payload: Mapped[dict] = mapped_column(JSON, nullable=False)
     case_id: Mapped[str | None] = mapped_column(String, nullable=True)
-    processed: Mapped[bool] = mapped_column(Boolean, default=False)
+    # The provider's event in our own format; the worker needs nothing else.
+    normalized: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -163,15 +187,18 @@ class DecisionReceipt(Base):
     failure_reason: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
-class ActionRecord(Base):
-    """History of every attempted action execution (link, email, voice, retry)."""
+class ActionRecord(QueueFields, Base):
+    """Every action on the outside world: first the intent, then its result.
+
+    The row is committed before the provider is called, and the call carries
+    `idempotency_key`, so a crash can neither lose an action nor repeat it.
+    """
 
     __tablename__ = "action_records"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: generate_id("act"))
     case_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
     action_type: Mapped[str] = mapped_column(String, nullable=False)
-    status: Mapped[str] = mapped_column(String, nullable=False)  # created|sent|failed|delivered
     external_ref: Mapped[str | None] = mapped_column(String, nullable=True)
     payload: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     result: Mapped[dict | None] = mapped_column(JSON, nullable=True)
@@ -225,3 +252,81 @@ class TrackedOrder(Base):
     case_id: Mapped[str | None] = mapped_column(String, nullable=True)
     demo_data: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CustomerContact(Base):
+    """One message to one customer, reserved before it is sent. The numbering
+    is unique per customer, so two workers cannot both take the last allowed
+    message."""
+
+    __tablename__ = "customer_contacts"
+    __table_args__ = (UniqueConstraint("customer_key", "number", name="uq_customer_contacts_number"),)
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: generate_id("contact"))
+    customer_key: Mapped[str] = mapped_column(String, nullable=False)
+    number: Mapped[int] = mapped_column(Integer, nullable=False)
+    action_id: Mapped[str] = mapped_column(String, nullable=False, unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class LedgerTransaction(Base):
+    """One movement of money. Append-only: a correction is a new transaction.
+    Only services/books.py writes here."""
+
+    __tablename__ = "ledger_transactions"
+    __table_args__ = (UniqueConstraint("provider", "kind", "reference", name="uq_ledger_transactions_reference"),)
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: generate_id("txn"))
+    kind: Mapped[str] = mapped_column(String, nullable=False)  # payment | extra_payment | refund | ...
+    provider: Mapped[str] = mapped_column(String, nullable=False)
+    reference: Mapped[str] = mapped_column(String, nullable=False)  # the provider's payment, refund or dispute id
+    case_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    payment_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    currency: Mapped[str] = mapped_column(String, nullable=False)
+    verified_by: Mapped[str] = mapped_column(String, nullable=False)
+    demo_data: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    lines: Mapped[list["LedgerLine"]] = relationship(lazy="selectin")
+
+
+class LedgerLine(Base):
+    """Debits are positive and credits negative, so a transaction adds up to 0."""
+
+    __tablename__ = "ledger_lines"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: generate_id("line"))
+    transaction_id: Mapped[str] = mapped_column(ForeignKey("ledger_transactions.id"), nullable=False, index=True)
+    account: Mapped[str] = mapped_column(String, nullable=False)
+    amount: Mapped[int] = mapped_column(Integer, nullable=False)  # smallest unit
+
+
+class Dispute(Base):
+    __tablename__ = "disputes"
+    __table_args__ = (UniqueConstraint("provider", "dispute_id", name="uq_disputes_provider_dispute"),)
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: generate_id("disp"))
+    provider: Mapped[str] = mapped_column(String, nullable=False)
+    dispute_id: Mapped[str] = mapped_column(String, nullable=False)
+    payment_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    case_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    customer_email: Mapped[str | None] = mapped_column(String, nullable=True)
+    amount: Mapped[int] = mapped_column(Integer, nullable=False)
+    currency: Mapped[str] = mapped_column(String, nullable=False)
+    state: Mapped[str] = mapped_column(String, nullable=False)  # see DisputeState
+    booked_amount: Mapped[int] = mapped_column(Integer, default=0)  # taken out of the provider balance
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class ReconciliationRun(Base):
+    """One comparison of our ledger with what the providers say."""
+
+    __tablename__ = "reconciliation_runs"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: generate_id("recon"))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    checked: Mapped[int] = mapped_column(Integer, default=0)
+    not_checked: Mapped[int] = mapped_column(Integer, default=0)
+    issues: Mapped[list] = mapped_column(JSON, default=list)

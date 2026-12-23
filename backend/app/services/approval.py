@@ -2,7 +2,7 @@
 
 Approval never bypasses the Safety Gate -- it only lifts the
 APPROVAL_REQUIRED block. The gate re-runs immediately before execution with
-`already_approved=True` inside the pipeline's execute_case.
+`already_approved=True` inside execute_case.
 """
 from sqlalchemy.orm import Session
 
@@ -20,9 +20,9 @@ def approve_case(
     transition_case(db, case, CaseStatus.ACTION_APPROVED, actor=actor, metadata={"reason": reason})
     record_audit(db, case_id=case.id, event_type=AuditEventType.APPROVED, actor=actor, metadata={"reason": reason})
 
-    from app.pipelines.base import execute_case_for_pipeline  # deferred: avoid import cycle
+    from app.pipelines.base import execute_case  # deferred: avoid import cycle
 
-    execution_result = execute_case_for_pipeline(db, case, actor=actor)
+    execution_result = execute_case(db, case, actor=actor)
     return {"approval_id": approval.id, "execution_result": execution_result}
 
 

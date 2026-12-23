@@ -12,10 +12,10 @@ What a payments project should cover, and where this one does.
 | Topic | Today | Completed in |
 |---|---|---|
 | Failed payments, abandoned checkouts, subscriptions | Working in the demo | Phase 1 |
-| Webhooks, signatures, duplicate protection | Working; no background queue yet | Phases 2 and 3 |
+| Webhooks, signatures, duplicate protection | Working, with a queue and retries | Phases 2 and 3 |
 | Multiple payment providers and currencies | Razorpay, Stripe and PayPal, simulated | Phase 2 |
-| Ledger and reconciliation | Basic ledger only | Phase 3 |
-| Refunds, disputes and chargebacks | Only a dispute flag | Phase 3 |
+| Ledger and reconciliation | Double-entry ledger, checked daily against the providers | Phase 3 |
+| Refunds, disputes and chargebacks | Working in the demo | Phase 3 |
 | Fraud detection | Missing | Phase 4 |
 | Human approval | Working, without login | Phases 1 and 5 |
 | Login, roles, audit and data protection | Audit log only | Phase 5 |
@@ -51,18 +51,18 @@ What a payments project should cover, and where this one does.
 **Done when:** the same recovery flow passes for all three providers, with no provider-specific code in the pipelines.
 
 ## Phase 3: Make it safe with money
-- [ ] Process webhooks in a background queue, with retries and a failed-event queue
-- [ ] Prevent duplicate actions with database constraints, not only Redis locks
-- [ ] Commit the intent to act before calling a provider (outbox pattern)
-- [ ] Enforce the 24-hour customer contact limit, and add a cooldown
-- [ ] Retry messages that were blocked by quiet hours
-- [ ] Cancel the payment link at the provider once a payment succeeds, or once the case is closed
-- [ ] When a customer pays a link for a failed subscription charge, settle the provider's own invoice too, so they are not charged twice
-- [ ] Update an open case when the provider stops retrying a subscription
-- [ ] Use quiet hours in the customer's time zone, not only IST
-- [ ] Add a double-entry ledger and daily reconciliation
-- [ ] Handle refunds and partial refunds, so recovered totals go back down
-- [ ] Handle disputes and chargebacks: pause recovery, reverse the ledger entry and track the outcome
+- [x] Process webhooks in a background queue, with retries and a failed-event queue
+- [x] Prevent duplicate actions with database constraints, not only Redis locks
+- [x] Commit the intent to act before calling a provider (outbox pattern)
+- [x] Enforce the 24-hour customer contact limit, and add a cooldown
+- [x] Retry messages that were blocked by quiet hours
+- [x] Cancel the payment link at the provider once a payment succeeds, or once the case is closed
+- [x] When a customer pays a link for a failed subscription charge, settle the provider's own invoice too, so they are not charged twice
+- [x] Update an open case when the provider stops retrying a subscription
+- [x] Use quiet hours in the customer's time zone, not only IST
+- [x] Add a double-entry ledger and daily reconciliation
+- [x] Handle refunds and partial refunds, so recovered totals go back down
+- [x] Handle disputes and chargebacks: pause recovery, reverse the ledger entry and track the outcome
 
 **Done when:** tests that crash or repeat work at each step produce no duplicate action, reconciliation finds planted mismatches, and refunds and chargebacks leave the ledger balanced.
 

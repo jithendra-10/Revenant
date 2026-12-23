@@ -3,7 +3,7 @@
 Keeping these in one place means the state machine and audit trail can't be
 bypassed by a service writing directly to `RecoveryCase.status`.
 """
-from datetime import datetime, timezone
+from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -13,12 +13,18 @@ from app.db.models import (
     ActionRecord,
     AuditLog,
     DecisionReceipt,
-    EventStore,
     RecoveryCase,
     RecoveryLedger,
     TrackedOrder,
 )
-from app.domain.enums import TERMINAL_STATUSES, AuditEventType, CaseStatus, PipelineType
+from app.domain.enums import (
+    TERMINAL_STATUSES,
+    ActionType,
+    AuditEventType,
+    CaseStatus,
+    PipelineType,
+    WorkStatus,
+)
 from app.domain.state_machine import assert_valid_transition
 from app.providers.base import PaymentEvent
 
@@ -88,10 +94,14 @@ def transition_case(
     actor: str = "system",
     correlation_id: str | None = None,
     metadata: dict | None = None,
+    force: bool = False,
 ) -> RecoveryCase:
+    """`force` is for a verified payment, which counts whatever stage the case
+    has reached."""
     from_status = CaseStatus(case.status)
     try:
-        assert_valid_transition(from_status, to_status)
+        if not force:
+            assert_valid_transition(from_status, to_status)
     except Exception:
         record_audit(
             db,
@@ -105,6 +115,8 @@ def transition_case(
         )
         raise
     case.status = to_status.value
+    if to_status in TERMINAL_STATUSES:
+        _on_close(db, case)
     db.flush()
     record_audit(
         db,
@@ -119,6 +131,25 @@ def transition_case(
     return case
 
 
+def _on_close(db: Session, case: RecoveryCase) -> None:
+    withdraw_link(db, case)
+    if case.pipeline == PipelineType.MANDATE_FAILURE.value:
+        case.dedupe_key = None  # next month's charge can fail too
+
+
+def withdraw_link(db: Session, case: RecoveryCase) -> None:
+    """The customer must not be able to pay through this link any more."""
+    if case.active_payment_link_id:
+        queue_link_cancellation(db, case, case.active_payment_link_id)
+        case.active_payment_link_id = None
+
+
+def queue_link_cancellation(db: Session, case: RecoveryCase, link_id: str) -> None:
+    queue_action(
+        db, case, ActionType.CANCEL_PAYMENT_LINK, key=f"cancel-{case.provider}-{link_id}", payload={"link_id": link_id}
+    )
+
+
 def _status_audit_event(status: CaseStatus) -> AuditEventType:
     mapping = {
         CaseStatus.ENRICHED: AuditEventType.CASE_ENRICHED,
@@ -130,16 +161,42 @@ def _status_audit_event(status: CaseStatus) -> AuditEventType:
     return mapping.get(status, AuditEventType.STATUS_CHANGED)
 
 
+def payment_key(provider: str, payment_id: str) -> str:
+    """The dedupe_key of a case about a payment that has no order."""
+    return f"{provider}:payment:{payment_id}"
+
+
+def order_key(provider: str, order_id: str) -> str:
+    return f"{provider}:order:{order_id}"
+
+
 def find_case_for_payment(db: Session, event: PaymentEvent) -> RecoveryCase | None:
     """The case a payment event belongs to. Tried in order: the payment, the
-    order, then the case id our own payment link carried."""
+    order, the payment that failed first (a recovered case holds the payment
+    that worked), then the case id our own payment link carried."""
     cases = select(RecoveryCase).where(RecoveryCase.provider == event.provider)
     for column, value in ((RecoveryCase.payment_id, event.payment_id), (RecoveryCase.order_id, event.order_id)):
         if value:
             case = db.scalar(cases.where(column == value).order_by(RecoveryCase.created_at.desc()).limit(1))
             if case:
                 return case
+    if event.payment_id:
+        case = db.scalar(cases.where(RecoveryCase.dedupe_key == payment_key(event.provider, event.payment_id)))
+        if case:
+            return case
     return db.scalar(cases.where(RecoveryCase.id == event.case_id)) if event.case_id else None
+
+
+def find_mandate_case_for_invoice(db: Session, event: PaymentEvent) -> RecoveryCase | None:
+    """The newest case for this subscription invoice, open or closed."""
+    if not event.invoice_id:
+        return None
+    return db.scalar(
+        select(RecoveryCase)
+        .where(RecoveryCase.provider == event.provider, RecoveryCase.invoice_id == event.invoice_id)
+        .order_by(RecoveryCase.created_at.desc())
+        .limit(1)
+    )
 
 
 def find_open_mandate_case(db: Session, event: PaymentEvent) -> RecoveryCase | None:
@@ -154,13 +211,6 @@ def find_open_mandate_case(db: Session, event: PaymentEvent) -> RecoveryCase | N
         .order_by(RecoveryCase.created_at.desc())
         .limit(1)
     )
-
-
-def mark_event_processed(db: Session, event: EventStore, case_id: str | None = None) -> None:
-    event.processed = True
-    if case_id:
-        event.case_id = case_id
-    db.flush()
 
 
 def record_ledger_entry(
@@ -198,29 +248,31 @@ def record_ledger_entry(
     return entry
 
 
-def record_action(
+def queue_action(
     db: Session,
+    case: RecoveryCase,
+    action_type: ActionType,
     *,
-    case_id: str,
-    action_type: str,
-    status: str,
-    external_ref: str | None = None,
+    key: str,
     payload: dict | None = None,
-    result: dict | None = None,
-    idempotency_key: str | None = None,
+    not_before: datetime | None = None,
 ) -> ActionRecord:
-    record = ActionRecord(
-        case_id=case_id,
-        action_type=action_type,
-        status=status,
-        external_ref=external_ref,
-        payload=payload,
-        result=result,
-        idempotency_key=idempotency_key,
+    """Record the intent to act. services/actions.py carries it out after this
+    transaction is committed. The same key never makes a second action."""
+    existing = db.scalar(select(ActionRecord).where(ActionRecord.idempotency_key == key))
+    if existing:
+        return existing
+    action = ActionRecord(
+        case_id=case.id,
+        action_type=action_type.value,
+        status=WorkStatus.PENDING.value,
+        payload=payload or {},
+        idempotency_key=key,
+        next_attempt_at=not_before,
     )
-    db.add(record)
+    db.add(action)
     db.flush()
-    return record
+    return action
 
 
 def save_receipt(db: Session, receipt: DecisionReceipt) -> DecisionReceipt:
@@ -256,10 +308,6 @@ def latest_receipt_ids(db: Session, case_ids: list[str]) -> dict[str, str]:
 def list_actions_for_case(db: Session, case_id: str) -> list[ActionRecord]:
     stmt = select(ActionRecord).where(ActionRecord.case_id == case_id).order_by(ActionRecord.created_at.asc())
     return list(db.scalars(stmt))
-
-
-def now_utc() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 def create_tracked_order(

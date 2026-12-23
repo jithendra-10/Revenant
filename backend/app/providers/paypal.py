@@ -2,10 +2,12 @@
 
 Webhooks: https://developer.paypal.com/api/rest/webhooks/rest/
 Card response codes: https://developer.paypal.com/api/rest/sandbox/card-testing/
+Refund, dispute and invoice formats: github.com/paypal/paypal-rest-api-specifications
 
 Recovery links are invoices, not PayPal "payment links", because those can be
 paid any number of times.
 """
+import hashlib
 import json
 import time
 from typing import Any, Mapping
@@ -14,8 +16,11 @@ import httpx
 
 from app.domain.money import decimals, to_minor
 from app.providers.base import (
+    DisputeRecord,
+    DisputeState,
     EventKind,
     Failure,
+    LinkState,
     MalformedEventError,
     OrderRecord,
     PaymentEvent,
@@ -25,6 +30,7 @@ from app.providers.base import (
     PaymentStatus,
     ProviderError,
     RetryResult,
+    SettleResult,
     SubscriptionRecord,
     SubscriptionStatus,
 )
@@ -68,6 +74,15 @@ _PAYMENT_STATUSES = {
     "FAILED": PaymentStatus.FAILED,
 }
 
+_DISPUTE_OUTCOMES = {
+    "RESOLVED_BUYER_FAVOUR": DisputeState.LOST,
+    "ACCEPTED": DisputeState.LOST,
+    "RESOLVED_SELLER_FAVOUR": DisputeState.WON,
+    "RESOLVED_WITH_PAYOUT": DisputeState.WON,  # PayPal covered it
+    "DENIED": DisputeState.WON,
+    "CANCELED_BY_BUYER": DisputeState.CLOSED,
+}
+
 _NO_DECIMALS = {"HUF", "JPY", "TWD"}
 
 
@@ -88,6 +103,20 @@ def _failure(code: str | None) -> Failure:
         return Failure()
     reason, source = _FAILURES.get(code, (code.lower(), None))
     return Failure(code=code, reason=reason, source=source)
+
+
+def _dispute_state(dispute: dict) -> DisputeState:
+    if dispute.get("status") == "RESOLVED":
+        outcome = (dispute.get("dispute_outcome") or {}).get("outcome_code")
+        return _DISPUTE_OUTCOMES.get(outcome, DisputeState.CLOSED)
+    return DisputeState.INQUIRY if dispute.get("dispute_life_cycle_stage") == "INQUIRY" else DisputeState.OPEN
+
+
+def _refunded_payment(refund: dict) -> str | None:
+    if refund.get("sale_id"):
+        return refund["sale_id"]
+    up = next((link["href"] for link in refund.get("links") or [] if link.get("rel") == "up"), "")
+    return up.rstrip("/").rsplit("/", 1)[-1] or None
 
 
 def _capture_failure(capture: dict) -> Failure:
@@ -200,6 +229,40 @@ class PayPalProvider(PaymentProvider):
                 "customer_email": (resource.get("subscriber") or {}).get("email_address"),
             }
 
+        if event_type in {"BILLING.SUBSCRIPTION.SUSPENDED", "BILLING.SUBSCRIPTION.CANCELLED"}:
+            suspended = event_type == "BILLING.SUBSCRIPTION.SUSPENDED"
+            return {
+                "kind": EventKind.SUBSCRIPTION_STOPPED,
+                "subscription_id": resource.get("id"),
+                "subscription_status": SubscriptionStatus.PAUSED if suspended else SubscriptionStatus.CANCELLED,
+            }
+
+        if event_type in {
+            "PAYMENT.CAPTURE.REFUNDED", "PAYMENT.CAPTURE.REVERSED", "PAYMENT.SALE.REFUNDED", "PAYMENT.SALE.REVERSED",
+            "PAYMENT.REFUND.FAILED",
+        }:  # fmt: skip
+            amount, currency = _money(resource.get("amount"))
+            failed = event_type == "PAYMENT.REFUND.FAILED"
+            return {
+                "kind": EventKind.REFUND_FAILED if failed else EventKind.REFUNDED,
+                "reference_id": resource.get("id"),
+                "payment_id": _refunded_payment(resource),
+                "amount": abs(amount) if amount is not None else None,
+                "currency": currency,
+            }
+
+        if event_type in {"CUSTOMER.DISPUTE.CREATED", "CUSTOMER.DISPUTE.UPDATED", "CUSTOMER.DISPUTE.RESOLVED"}:
+            amount, currency = _money(resource.get("dispute_amount"))
+            transaction = next(iter(resource.get("disputed_transactions") or []), {})
+            return {
+                "kind": EventKind.DISPUTE,
+                "dispute_state": _dispute_state(resource),
+                "reference_id": resource.get("dispute_id"),
+                "payment_id": transaction.get("seller_transaction_id"),
+                "amount": amount,
+                "currency": currency,
+            }
+
         if event_type == "PAYMENT.SALE.COMPLETED" and resource.get("billing_agreement_id"):
             amount, currency = _money(resource.get("amount"))
             return {
@@ -221,6 +284,7 @@ class PayPalProvider(PaymentProvider):
             status=_PAYMENT_STATUSES.get(raw["status"], PaymentStatus.PENDING),
             amount=amount,
             currency=currency,
+            refunded={"REFUNDED": amount, "PARTIALLY_REFUNDED": None}.get(raw["status"], 0),
             order_id=order_id or related.get("order_id"),
             method="paypal",
             failure=_capture_failure(raw),
@@ -245,7 +309,10 @@ class PayPalProvider(PaymentProvider):
 
     def fetch_payment(self, payment_id: str) -> PaymentRecord | None:
         raw = self._get(f"/v2/payments/captures/{payment_id}")
-        return self._payment(raw) if raw else None
+        if raw:
+            return self._payment(raw)
+        sale = self._get(f"/v1/payments/sale/{payment_id}")  # a subscription charge
+        return self._payment({**sale, "status": sale["state"].upper()}) if sale else None
 
     def fetch_order(self, order_id: str) -> OrderRecord | None:
         raw = self._get(f"/v2/checkout/orders/{order_id}")
@@ -281,6 +348,22 @@ class PayPalProvider(PaymentProvider):
             failure=Failure() if paid else _failure(failed.get("reason_code")),
         )
 
+    def fetch_link_payment(self, link_id: str) -> PaymentRecord | None:
+        invoice = self._get(f"/v2/invoicing/invoices/{link_id}") or {}
+        transactions = (invoice.get("payments") or {}).get("transactions") or []
+        if invoice.get("status") not in {"PAID", "PARTIALLY_REFUNDED", "REFUNDED"} or not transactions:
+            return None
+        return self.fetch_payment(transactions[-1]["payment_id"])
+
+    def fetch_disputes(self, payment_id: str) -> list[DisputeRecord]:
+        found = self._get("/v1/customer/disputes", disputed_transaction_id=payment_id) or {}
+        # The list leaves out how each dispute ended.
+        disputes = [self._get(f"/v1/customer/disputes/{d['dispute_id']}") or d for d in found.get("items") or []]
+        return [
+            DisputeRecord(id=d["dispute_id"], state=_dispute_state(d), amount=_money(d["dispute_amount"])[0])
+            for d in disputes
+        ]
+
     def is_subscription_charge(self, payment_id: str) -> bool:
         return False  # PayPal reports these only as sales, never as captures
 
@@ -299,15 +382,31 @@ class PayPalProvider(PaymentProvider):
     def create_payment_link(
         self, *, amount: int, currency: str, description: str, expires_at: int, case_id: str, idempotency_key: str
     ) -> PaymentLink:
-        invoice = self._request(
-            "POST",
-            "/v2/invoicing/invoices",
-            json={
-                "detail": {"currency_code": currency, "reference": case_id, "note": description},
-                "items": [{"name": description, "quantity": "1", "unit_amount": _amount(amount, currency)}],
-            },
-            headers={"Prefer": "return=representation"},
-        )
+        # PayPal refuses a second invoice with the same number (at most 25
+        # characters), so a repeated request finds the first one.
+        number = hashlib.sha256(idempotency_key.encode()).hexdigest()[:25]
+        detail = {"currency_code": currency, "reference": case_id, "note": description, "invoice_number": number}
+        try:
+            invoice = self._request(
+                "POST",
+                "/v2/invoicing/invoices",
+                json={
+                    "detail": detail,
+                    "items": [{"name": description, "quantity": "1", "unit_amount": _amount(amount, currency)}],
+                },
+                headers={"Prefer": "return=representation"},
+            )
+        except ProviderError as exc:
+            if exc.status != 422:
+                raise
+            found = self._request("POST", "/v2/invoicing/search-invoices", json={"invoice_number": number})
+            item = next(iter(found.get("items") or []), None)
+            invoice = self._get(f"/v2/invoicing/invoices/{item['id']}") if item else None
+            if not invoice:
+                raise
+            if invoice["status"] != "DRAFT":
+                url = invoice["detail"]["metadata"]["recipient_view_url"]
+                return PaymentLink(id=invoice["id"], url=url, expires_at=None)
         # Revenant sends the message itself, so PayPal only returns the link.
         sent = self._request(
             "POST",
@@ -337,3 +436,50 @@ class PayPalProvider(PaymentProvider):
                 return RetryResult("declined", issues[0].get("issue"))
             raise
         return RetryResult("requested")
+
+    def cancel_payment_link(self, link_id: str) -> LinkState:
+        try:
+            self._request(
+                "POST",
+                f"/v2/invoicing/invoices/{link_id}/cancel",
+                json={"send_to_recipient": False, "send_to_invoicer": False},
+            )
+            return LinkState.CANCELLED
+        except ProviderError as exc:
+            if exc.status not in {404, 422}:
+                raise
+        invoice = self._get(f"/v2/invoicing/invoices/{link_id}") or {}
+        status = invoice.get("status")
+        if status in {"UNPAID", "SENT", "PARTIALLY_PAID", "PAYMENT_PENDING"}:
+            raise ProviderError(self.name, f"the invoice could not be cancelled ({status})")
+        if status in {"PAID", "PARTIALLY_REFUNDED", "REFUNDED"}:
+            return LinkState.PAID
+        return LinkState.CANCELLED if status == "CANCELLED" else LinkState.CLOSED
+
+    def settle_subscription(
+        self, subscription_id: str, *, invoice_id: str | None, amount: int, currency: str, idempotency_key: str
+    ) -> SettleResult:
+        subscription = self.fetch_subscription(subscription_id)
+        if not subscription:
+            raise ProviderError(self.name, "the subscription was not found")
+        if subscription.last_charge_paid or not subscription.amount:
+            return SettleResult("already_settled", "Nothing is outstanding")
+        if subscription.currency != currency:
+            raise ProviderError(self.name, "the outstanding balance is in another currency")
+        # The balance is replaced, not lowered. If this request is repeated after
+        # it worked, the balance is already 0 and the check above ends it, except
+        # when more than this payment was outstanding: then a person must look.
+        if subscription.amount > amount:
+            raise ProviderError(self.name, "more is outstanding than the customer paid")
+        self._request(
+            "PATCH",
+            f"/v1/billing/subscriptions/{subscription_id}",
+            json=[
+                {
+                    "op": "replace",
+                    "path": "/billing_info/outstanding_balance",
+                    "value": _amount(0, currency),
+                }
+            ],
+        )
+        return SettleResult("settled")

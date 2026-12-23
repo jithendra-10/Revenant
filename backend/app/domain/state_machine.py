@@ -22,6 +22,7 @@ VALID_TRANSITIONS: dict[CaseStatus, set[CaseStatus]] = {
         CaseStatus.ESCALATED,
         CaseStatus.SUPPRESSED,
         CaseStatus.STOPPED,
+        CaseStatus.EXPIRED,
     },
     CaseStatus.APPROVAL_REQUIRED: {
         CaseStatus.ACTION_APPROVED,
@@ -33,6 +34,9 @@ VALID_TRANSITIONS: dict[CaseStatus, set[CaseStatus]] = {
         CaseStatus.PAYMENT_PENDING,
         CaseStatus.RECOVERED,
         CaseStatus.STOPPED,
+        CaseStatus.EXPIRED,
+        CaseStatus.ESCALATED,  # the action failed for good
+        CaseStatus.ACTION_PROPOSED,  # taken back, for example during a dispute
     },
     CaseStatus.PAYMENT_PENDING: {
         CaseStatus.RECOVERED,
@@ -40,6 +44,7 @@ VALID_TRANSITIONS: dict[CaseStatus, set[CaseStatus]] = {
         CaseStatus.ABANDONED_UNRECOVERED,
         CaseStatus.MANDATE_RECOVERED,
         CaseStatus.STOPPED,
+        CaseStatus.ACTION_PROPOSED,  # that action did not work out; try the next
     },
     CaseStatus.ESCALATED: {
         CaseStatus.ACTION_PROPOSED,

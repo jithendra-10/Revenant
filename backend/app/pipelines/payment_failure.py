@@ -7,19 +7,21 @@ import logging
 
 from sqlalchemy.orm import Session
 
-from app.config import get_settings
 from app.db.models import RecoveryCase
-from app.db.repositories import create_case, find_case_for_payment, record_audit, transition_case
-from app.domain.enums import ActionType, AuditEventType, CaseStatus, PipelineType
+from app.db.repositories import (
+    find_case_for_payment,
+    order_key,
+    payment_key,
+    record_audit,
+    transition_case,
+)
+from app.domain.enums import AuditEventType, CaseStatus, PipelineType
 from app.ml.features import build_pipeline_a_features
 from app.ml.pipeline_a_model import score as score_recoverability
 from app.pipelines import base as pipeline_base
-from app.providers.base import PaymentEvent, PaymentLink
+from app.providers.base import PaymentEvent
 from app.providers.registry import get_provider
-from app.services import payment_links
 from app.services import root_cause as root_cause_service
-from app.services import safety_gate
-from app.services import voice as voice_service
 from app.services.enrichment import enrich_payment_failure
 from app.services.next_best_action import select_next_best_action
 
@@ -46,10 +48,14 @@ def handle_payment_failed(db: Session, event: PaymentEvent) -> RecoveryCase | No
         order = provider.fetch_order(event.order_id)
         customer_email = order.customer_email if order else None
 
-    case = create_case(
+    case = pipeline_base.open_case(
         db,
+        dedupe_key=(
+            order_key(event.provider, event.order_id)
+            if event.order_id
+            else payment_key(event.provider, event.payment_id)
+        ),
         pipeline=PipelineType.PAYMENT_FAILURE.value,
-        status=CaseStatus.DETECTED.value,
         provider=event.provider,
         payment_id=event.payment_id,
         order_id=event.order_id,
@@ -145,126 +151,5 @@ def run_diagnosis(db: Session, case: RecoveryCase) -> RecoveryCase:
     transition_case(db, case, CaseStatus.ACTION_PROPOSED)
     db.flush()
 
-    pipeline_base.generate_receipt_best_effort(db, case)
-    execute_case(db, case)
+    pipeline_base.execute_with_receipt(db, case)
     return case
-
-
-def execute_case(db: Session, case: RecoveryCase, *, actor: str = "system") -> dict:
-    """Run the Safety Gate and, if allowed, execute the recommended action."""
-    settings = get_settings()
-    provider = get_provider(case.provider)
-
-    if not case.recommended_action:
-        return {"status": "no_action_proposed"}
-    action = ActionType(case.recommended_action)
-
-    def _run() -> dict:
-        already_approved = case.status == CaseStatus.ACTION_APPROVED.value
-        result = safety_gate.evaluate(
-            case, action, provider=provider, settings=settings, already_approved=already_approved
-        )
-
-        if not result.allowed:
-            return pipeline_base.handle_gate_block(db, case, result)
-
-        record_audit(
-            db, case_id=case.id, event_type=AuditEventType.SAFETY_GATE_PASSED, metadata={"checks": result.checks}
-        )
-        return _dispatch_action(db, case, action, provider=provider, settings=settings, actor=actor)
-
-    return pipeline_base.with_execution_lock(case.id, _run)
-
-
-def _gated_generate_voice(
-    db: Session, case: RecoveryCase, *, link: PaymentLink, provider, settings
-) -> dict | None:
-    gate_result = safety_gate.evaluate(
-        case,
-        ActionType.GENERATE_VOICE_MESSAGE,
-        provider=provider,
-        settings=settings,
-        already_approved=case.status == CaseStatus.ACTION_APPROVED.value,
-    )
-    if not gate_result.allowed:
-        record_audit(
-            db,
-            case_id=case.id,
-            event_type=AuditEventType.SAFETY_GATE_BLOCKED,
-            metadata={"action": "GENERATE_VOICE_MESSAGE", "block_reason": gate_result.block_reason.value},
-        )
-        return None
-    result = voice_service.generate_voice_message(
-        db, case, link_url=link.url, expiry_hours=payment_links.hours_left(link)
-    )
-    record_audit(db, case_id=case.id, event_type=AuditEventType.VOICE_GENERATED, metadata={"status": result["status"]})
-    return result
-
-
-def _dispatch_action(
-    db: Session, case: RecoveryCase, action: ActionType, *, provider, settings, actor: str
-) -> dict:
-    case.attempt_count += 1
-
-    if action == ActionType.CREATE_PAYMENT_LINK:
-        link = payment_links.create_recovery_link(db, case, provider=provider, settings=settings)
-        email_result = pipeline_base.gated_send_email(
-            db, case, link=link, provider=provider, settings=settings
-        )
-        voice_result = None
-        if case.customer_phone and case.currency == "INR":  # the script is in Hinglish
-            try:
-                voice_result = _gated_generate_voice(
-                    db, case, link=link, provider=provider, settings=settings
-                )
-            except Exception:  # noqa: BLE001 - voice is best-effort, never blocks the case
-                logger.exception("Voice generation failed for case %s; continuing", case.id)
-
-        record_audit(
-            db,
-            case_id=case.id,
-            event_type=AuditEventType.ACTION_EXECUTED,
-            actor=actor,
-            metadata={"action": action.value, "link_id": link.id},
-        )
-        transition_case(db, case, CaseStatus.ACTION_EXECUTED, actor=actor)
-        transition_case(db, case, CaseStatus.PAYMENT_PENDING, actor=actor)
-        db.flush()
-        return {
-            "status": "executed",
-            "action": action.value,
-            "payment_link": {"id": link.id, "url": link.url},
-            "email": email_result,
-            "voice": voice_result,
-        }
-
-    if action == ActionType.WAIT_AND_RECHECK:
-        record_audit(
-            db, case_id=case.id, event_type=AuditEventType.ACTION_EXECUTED, actor=actor, metadata={"action": action.value}
-        )
-        transition_case(db, case, CaseStatus.ACTION_EXECUTED, actor=actor)
-        transition_case(db, case, CaseStatus.PAYMENT_PENDING, actor=actor)
-        db.flush()
-        return {"status": "executed", "action": action.value}
-
-    if action == ActionType.SUGGEST_ALTERNATE_METHOD:
-        email_result = None
-        if case.customer_email:
-            email_result = pipeline_base.gated_send_email(db, case, link=None, provider=provider, settings=settings)
-        record_audit(
-            db, case_id=case.id, event_type=AuditEventType.ACTION_EXECUTED, actor=actor, metadata={"action": action.value}
-        )
-        transition_case(db, case, CaseStatus.ACTION_EXECUTED, actor=actor)
-        transition_case(db, case, CaseStatus.PAYMENT_PENDING, actor=actor)
-        db.flush()
-        return {"status": "executed", "action": action.value, "email": email_result}
-
-    if action == ActionType.ROUTE_TO_SUPPORT:
-        record_audit(
-            db, case_id=case.id, event_type=AuditEventType.ACTION_EXECUTED, actor=actor, metadata={"action": action.value}
-        )
-        transition_case(db, case, CaseStatus.ESCALATED, actor=actor, metadata={"reason": "routed_to_support"})
-        db.flush()
-        return {"status": "escalated", "action": action.value}
-
-    return {"status": "unhandled_action", "action": action.value}

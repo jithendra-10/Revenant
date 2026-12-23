@@ -45,10 +45,16 @@ def test_razorpay_event_id_comes_from_the_header():
     assert without.startswith("sha256_")
 
 
-@pytest.mark.parametrize("event", ["subscription.pending", "subscription.halted"])
-def test_razorpay_failed_charges_are_pending_or_halted(event):
+@pytest.mark.parametrize(
+    ("event", "kind"),
+    [
+        ("subscription.pending", EventKind.SUBSCRIPTION_CHARGE_FAILED),  # it will retry
+        ("subscription.halted", EventKind.SUBSCRIPTION_STOPPED),  # it gave up
+    ],
+)
+def test_razorpay_failed_charges_are_pending_or_halted(event, kind):
     body, headers = _razorpay_event({"event": event, "payload": {"subscription": {"entity": {"id": "sub_1"}}}})
-    assert get_provider("razorpay").parse_event(body, headers).kind == EventKind.SUBSCRIPTION_CHARGE_FAILED
+    assert get_provider("razorpay").parse_event(body, headers).kind == kind
 
 
 def test_razorpay_has_no_retry_api():

@@ -1,32 +1,33 @@
 """Email delivery via Resend (spec section 22 / FR-11).
 
-Falls back to a recorded simulation when no API key is configured so demo
-mode never hard-fails on a missing credential. Delivery failures are
-recorded but never raised past the caller -- Safety Gate outcomes are what
-control the case, not notification transport health.
+Without an API key the email is only recorded, as "simulated". A failed
+delivery raises: services/actions.py then tries again later, with the same
+idempotency key, so the customer gets the email once.
 """
-import logging
+import time
 
-from sqlalchemy.orm import Session
+import httpx
 
 from app.config import Settings
 from app.db.models import RecoveryCase
-from app.db.repositories import record_action
 from app.domain.money import format_money
-from app.providers.base import PaymentLink
-from app.services.payment_links import hours_left
 
-logger = logging.getLogger(__name__)
+_URL = "https://api.resend.com/emails"
 
 
-def _render_email(case: RecoveryCase, link: PaymentLink | None) -> tuple[str, str]:
+def hours_left(expires_at: int | None) -> int | None:
+    """What to tell the customer. None if the link does not expire."""
+    return None if expires_at is None else max(round((expires_at - time.time()) / 3600), 1)
+
+
+def _render_email(case: RecoveryCase, url: str | None, expires_at: int | None) -> tuple[str, str]:
     amount_formatted = format_money(case.amount, case.currency)
     subject = f"Complete your payment of {amount_formatted}"
-    hours = hours_left(link) if link else None
+    hours = hours_left(expires_at)
     validity = f" (valid for {hours} hours)" if hours else ""
     link_html = (
-        f'<p><a href="{link.url}">Click here to complete payment</a>{validity}.</p>'
-        if link
+        f'<p><a href="{url}">Click here to complete payment</a>{validity}.</p>'
+        if url
         else "<p>Please try an alternate payment method to complete your purchase.</p>"
     )
     body = (
@@ -39,67 +40,25 @@ def _render_email(case: RecoveryCase, link: PaymentLink | None) -> tuple[str, st
 
 
 def send_recovery_email(
-    db: Session, case: RecoveryCase, *, link: PaymentLink | None, settings: Settings
+    case: RecoveryCase, *, url: str | None, expires_at: int | None, settings: Settings, idempotency_key: str
 ) -> dict:
-    subject, body = _render_email(case, link)
-
+    subject, body = _render_email(case, url, expires_at)
     if not settings.resend_api_key:
-        result = {"status": "simulated", "reason": "RESEND_API_KEY not configured"}
-        record_action(
-            db,
-            case_id=case.id,
-            action_type="SEND_EMAIL_RECOVERY",
-            status="simulated",
-            payload={"subject": subject},
-            result=result,
-        )
-        case.contact_count += 1
-        db.flush()
-        return result
+        return {"status": "simulated", "subject": subject, "reason": "RESEND_API_KEY not configured"}
 
-    try:
-        import resend
-
-        resend.api_key = settings.resend_api_key
-        response = resend.Emails.send(
-            {
-                "from": settings.resend_from_email,
-                "to": [case.customer_email],
-                "subject": subject,
-                "html": body,
-                "headers": {
-                    "List-Unsubscribe": f"<mailto:unsubscribe@example.com?subject=unsubscribe_{case.id}>"
-                },
-                "tags": [
-                    {"name": "case_id", "value": case.id},
-                    {"name": "pipeline", "value": case.pipeline},
-                ],
-            }
-        )
-        email_id = response.get("id") if isinstance(response, dict) else None
-        result = {"status": "sent", "email_id": email_id}
-        record_action(
-            db,
-            case_id=case.id,
-            action_type="SEND_EMAIL_RECOVERY",
-            status="sent",
-            external_ref=email_id,
-            payload={"subject": subject},
-            result=result,
-        )
-        case.contact_count += 1
-        db.flush()
-        return result
-    except Exception as exc:  # noqa: BLE001 - transport failures must not raise
-        logger.exception("Resend email delivery failed for case %s", case.id)
-        result = {"status": "failed", "error": str(exc)}
-        record_action(
-            db,
-            case_id=case.id,
-            action_type="SEND_EMAIL_RECOVERY",
-            status="failed",
-            payload={"subject": subject},
-            result=result,
-        )
-        db.flush()
-        return result
+    response = httpx.post(
+        _URL,
+        timeout=15.0,
+        headers={"Authorization": f"Bearer {settings.resend_api_key}", "Idempotency-Key": idempotency_key},
+        json={
+            "from": settings.resend_from_email,
+            "to": [case.customer_email],
+            "subject": subject,
+            "html": body,
+            "headers": {"List-Unsubscribe": f"<mailto:unsubscribe@example.com?subject=unsubscribe_{case.id}>"},
+            "tags": [{"name": "case_id", "value": case.id}, {"name": "pipeline", "value": case.pipeline}],
+        },
+    )
+    if response.is_error:
+        raise RuntimeError(f"The email service refused the message ({response.status_code})")
+    return {"status": "sent", "subject": subject, "email_id": response.json().get("id")}

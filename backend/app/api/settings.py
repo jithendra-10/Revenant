@@ -20,6 +20,8 @@ def get_policy_settings(settings: Settings = Depends(get_settings)):
             "approval_threshold_inr": settings.approval_threshold_inr,
             "max_contacts_per_case": settings.max_contacts_per_case,
             "max_contacts_per_customer_24h": settings.max_contacts_per_customer_24h,
+            "contact_cooldown_minutes": settings.contact_cooldown_minutes,
+            "default_timezone": settings.default_timezone,
             "quiet_hours_start": settings.quiet_hours_start,
             "quiet_hours_end": settings.quiet_hours_end,
             "default_link_expiry_hours": settings.default_link_expiry_hours,

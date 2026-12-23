@@ -35,7 +35,11 @@ export const OverviewScreen: React.FC<OverviewScreenProps> = ({
       metrics.cases_without_inr_rate ? `, not counting ${metrics.cases_without_inr_rate} with no rupee rate` : ''
     }`],
     ['Expected recovery', formatINR(metrics.expected_recovery), 'From open cases'],
-    ['Recovered', formatINR(metrics.gross_recovered_amount), `${metrics.recovered_cases} cases`],
+    ['Recovered', formatINR(metrics.net_recovered_amount), `${metrics.recovered_cases} cases${
+      metrics.net_recovered_amount < metrics.gross_recovered_amount
+        ? `, after ${formatINR(metrics.gross_recovered_amount - metrics.net_recovered_amount)} refunded or disputed`
+        : ''
+    }`],
     ['Recovery rate', formatPercent(metrics.recovery_rate), `Of ${metrics.total_cases} cases`],
     ['Handled automatically', formatPercent(metrics.automation_rate), `${metrics.safety_gate_blocks} actions held or blocked`],
   ];

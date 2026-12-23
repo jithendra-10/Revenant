@@ -49,19 +49,33 @@ class Settings(BaseSettings):
     inr_rates: dict[str, float] = {"USD": 90, "EUR": 100, "GBP": 115}
     max_contacts_per_case: int = 2
     max_contacts_per_customer_24h: int = 3
+    contact_cooldown_minutes: int = 240  # between two messages to one customer
     quiet_hours_start: str = "22:00"
     quiet_hours_end: str = "08:00"
+    # For customers whose phone number and currency do not say where they are.
+    default_timezone: str = "Asia/Kolkata"
     default_link_expiry_hours: int = 24
     confidence_abstain_threshold: float = 0.40
     confidence_auto_threshold: float = 0.75
     max_case_attempts: int = 3
     case_max_age_hours: int = 72
 
+    # Queued work normally runs in the Celery worker. Without Celery, a thread
+    # in the API process can do it. Demo mode always uses the thread, because
+    # the simulated providers live in the API process. None means "only in demo
+    # mode"; false turns the thread off even there.
+    worker_in_app: bool | None = None
+    reconciliation_window_days: int = 30
+
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
     @property
     def approval_threshold_paise(self) -> int:
         return self.approval_threshold_inr * 100
+
+    @property
+    def runs_worker_in_app(self) -> bool:
+        return self.demo_mode if self.worker_in_app is None else self.worker_in_app
 
     @property
     def cors_origin_list(self) -> list[str]:

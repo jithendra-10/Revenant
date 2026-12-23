@@ -6,19 +6,34 @@ All checks are pure functions of authoritative, server-side state -- never
 of frontend-supplied or LLM-supplied values.
 """
 from dataclasses import dataclass, field
-from datetime import datetime, time, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 from app.config import Settings
 from app.db.models import RecoveryCase
-from app.domain.enums import ACTIONABLE_STATUSES, ACTIONS_BY_PIPELINE, ActionType, BlockReason, PipelineType
+from app.domain.enums import (
+    ACTIONABLE_STATUSES,
+    ACTIONS_BY_PIPELINE,
+    IN_PROGRESS_STATUSES,
+    ActionType,
+    BlockReason,
+    PipelineType,
+)
 from app.domain.money import to_inr_paise
-from app.providers.base import PaymentProvider
+from app.domain.timezones import customer_zones, quiet_until
+from app.providers.base import PaymentProvider, SubscriptionStatus
 from app.services.enrichment import MANDATE_INELIGIBLE_STATUSES, is_captured
-
-IST_OFFSET = timedelta(hours=5, minutes=30)
 
 _CONTACT_ACTIONS = {ActionType.SEND_EMAIL_RECOVERY, ActionType.GENERATE_VOICE_MESSAGE, ActionType.CREATE_PAYMENT_LINK}
 _QUIET_HOUR_GATED_ACTIONS = {ActionType.SEND_EMAIL_RECOVERY, ActionType.GENERATE_VOICE_MESSAGE}
+
+
+@dataclass(frozen=True)
+class ContactHistory:
+    """Messages to one customer in the last 24 hours, for any of their cases."""
+
+    count: int = 0
+    oldest: datetime | None = None
+    latest: datetime | None = None
 
 
 @dataclass
@@ -30,33 +45,11 @@ class SafetyGateResult:
     checks: dict = field(default_factory=dict)
 
 
-def _parse_hhmm(value: str) -> time:
-    hour, minute = (int(part) for part in value.split(":"))
-    return time(hour=hour, minute=minute)
-
-
 def _as_aware_utc(value: datetime) -> datetime:
     """SQLite drops tzinfo on round-trip even for DateTime(timezone=True)
     columns; Postgres does not. Normalize so age math works on both.
     """
     return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
-
-
-def _is_quiet_hours(now_utc: datetime, start_str: str, end_str: str) -> tuple[bool, datetime | None]:
-    now_ist = now_utc + IST_OFFSET
-    start, end = _parse_hhmm(start_str), _parse_hhmm(end_str)
-    current = now_ist.time()
-
-    # Quiet window wraps midnight (e.g. 22:00 -> 08:00).
-    in_window = current >= start or current < end if start > end else start <= current < end
-    if not in_window:
-        return False, None
-
-    next_end_ist = now_ist.replace(hour=end.hour, minute=end.minute, second=0, microsecond=0)
-    if current >= start:
-        next_end_ist += timedelta(days=1)
-    retry_after_utc = next_end_ist - IST_OFFSET
-    return True, retry_after_utc
 
 
 def evaluate(
@@ -66,12 +59,18 @@ def evaluate(
     provider: PaymentProvider,
     settings: Settings,
     already_approved: bool = False,
+    in_progress: bool = False,
+    contacts: ContactHistory | None = None,
     now: datetime | None = None,
 ) -> SafetyGateResult:
+    """`in_progress` is for a step of an action this gate has already allowed,
+    such as the email that carries the link. What may have changed since is
+    checked again; the decision itself (score, amount, attempts) is not."""
     now = now or datetime.now(timezone.utc)
     checks: dict = {}
 
-    if case.status not in {s.value for s in ACTIONABLE_STATUSES}:
+    allowed_statuses = IN_PROGRESS_STATUSES if in_progress else ACTIONABLE_STATUSES
+    if case.status not in {s.value for s in allowed_statuses}:
         return SafetyGateResult(allowed=False, block_reason=BlockReason.CASE_NOT_ACTIONABLE, checks=checks)
     checks["case_actionable"] = True
 
@@ -104,15 +103,28 @@ def evaluate(
         checks["contact_count"] = case.contact_count
 
     if action in _QUIET_HOUR_GATED_ACTIONS:
-        quiet, retry_after = _is_quiet_hours(now, settings.quiet_hours_start, settings.quiet_hours_end)
-        checks["quiet_hours"] = quiet
-        if quiet:
+        if contacts and contacts.count >= settings.max_contacts_per_customer_24h:
+            retry_after = _as_aware_utc(contacts.oldest) + timedelta(hours=24)
+            return SafetyGateResult(
+                allowed=False, block_reason=BlockReason.CUSTOMER_CONTACT_LIMIT, retry_after=retry_after, checks=checks
+            )
+        if contacts and contacts.latest:
+            retry_after = _as_aware_utc(contacts.latest) + timedelta(minutes=settings.contact_cooldown_minutes)
+            if retry_after > now:
+                return SafetyGateResult(
+                    allowed=False, block_reason=BlockReason.CONTACT_COOLDOWN, retry_after=retry_after, checks=checks
+                )
+
+        zones = customer_zones(case.customer_phone, case.currency, settings.default_timezone)
+        retry_after = quiet_until(now, zones, settings.quiet_hours_start, settings.quiet_hours_end)
+        checks["quiet_hours"] = retry_after is not None
+        if retry_after:
             return SafetyGateResult(
                 allowed=False, block_reason=BlockReason.QUIET_HOURS, retry_after=retry_after, checks=checks
             )
 
     if action == ActionType.CREATE_PAYMENT_LINK:
-        if case.active_payment_link_id:
+        if case.active_payment_link_id and not in_progress:
             return SafetyGateResult(allowed=False, block_reason=BlockReason.ACTIVE_LINK_EXISTS, checks=checks)
         checks["active_link_exists"] = False
 
@@ -121,6 +133,18 @@ def evaluate(
                 allowed=False, block_reason=BlockReason.AMOUNT_EXCEEDS_OUTSTANDING, checks=checks
             )
         checks["amount_within_outstanding"] = True
+
+        if pipeline == PipelineType.MANDATE_FAILURE and not provider.can_settle_subscription:
+            # A link now could be paid on the same day the provider's own retry works.
+            subscription = provider.fetch_subscription(case.subscription_id) if case.subscription_id else None
+            if subscription and subscription.status == SubscriptionStatus.PAST_DUE:
+                return SafetyGateResult(
+                    allowed=False,
+                    block_reason=BlockReason.PROVIDER_STILL_RETRYING,
+                    retry_after=now + timedelta(hours=24),
+                    checks=checks,
+                )
+            checks["provider_stopped_retrying"] = True
 
     if action == ActionType.RETRY_MANDATE:
         subscription = provider.fetch_subscription(case.subscription_id) if case.subscription_id else None
@@ -131,11 +155,14 @@ def evaluate(
             )
         checks["subscription_eligible_for_retry"] = True
 
+    if in_progress:
+        return SafetyGateResult(allowed=True, checks=checks)
+
     if case.attempt_count >= settings.max_case_attempts:
         return SafetyGateResult(allowed=False, block_reason=BlockReason.MAX_ATTEMPTS_EXCEEDED, checks=checks)
     checks["attempt_count"] = case.attempt_count
 
-    case_age_hours = (now - _as_aware_utc(case.created_at)).total_seconds() / 3600.0
+    case_age_hours = (now - _as_aware_utc(case.clock_from or case.created_at)).total_seconds() / 3600.0
     if case_age_hours > settings.case_max_age_hours:
         return SafetyGateResult(allowed=False, block_reason=BlockReason.CASE_EXPIRED, checks=checks)
     checks["case_age_hours"] = round(case_age_hours, 2)

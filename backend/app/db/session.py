@@ -15,7 +15,7 @@ settings = get_settings()
 
 engine_kwargs = {"future": True}
 if settings.database_url.startswith("sqlite"):
-    engine_kwargs["connect_args"] = {"check_same_thread": False}
+    engine_kwargs["connect_args"] = {"check_same_thread": False, "timeout": 30}
 else:
     engine_kwargs["pool_pre_ping"] = True
 

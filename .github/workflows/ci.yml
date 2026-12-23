@@ -36,6 +36,11 @@ jobs:
           DATABASE_URL: postgresql+psycopg2://revenant:revenant@localhost:5432/revenant
         run: alembic upgrade head && alembic check
       - run: python -m pytest
+      # Locks and concurrent writes behave differently there than in SQLite.
+      - name: The same tests on PostgreSQL
+        env:
+          TEST_DATABASE_URL: postgresql+psycopg2://revenant:revenant@localhost:5432/revenant
+        run: python -m pytest --ignore tests/test_migrations.py
 
   frontend:
     runs-on: ubuntu-latest

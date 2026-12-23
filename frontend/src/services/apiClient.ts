@@ -5,6 +5,7 @@
 import {
   AuditEvent,
   CaseDetail,
+  CurrencyBalance,
   DemoScenario,
   EvaluationMetrics,
   KPISummary,
@@ -12,7 +13,9 @@ import {
   PipelineSummary,
   PolicySettings,
   ProviderName,
+  ReconciliationRun,
   RecoveryCase,
+  WorkItem,
 } from '../types';
 
 const metaEnv = (import.meta as any).env || {};
@@ -50,10 +53,18 @@ const USD = { PAYMENT_FAILURE: 4800, CHECKOUT_ABANDONMENT: 4200, MANDATE_FAILURE
 export const demoMoney = (provider: ProviderName, scenario: DemoScenario) =>
   provider === 'razorpay' ? { amount: INR[scenario], currency: 'INR' } : { amount: USD[scenario], currency: 'USD' };
 
+/** For the demo currencies, which all have two decimals. */
+export const minorUnits = (amount: number) => Math.round(amount * 100);
+
 export const apiClient = {
   getCases: () => request<RecoveryCase[]>('/cases'),
   getCase: (caseId: string) => request<CaseDetail>(`/cases/${id(caseId)}`),
   getLedger: () => request<LedgerEntry[]>('/ledger'),
+  getBalances: () => request<CurrencyBalance[]>('/ledger/balances'),
+  getReconciliation: () => request<ReconciliationRun | null>('/reconciliation'),
+  runReconciliation: () => request<ReconciliationRun>('/reconciliation', {}),
+  getQueue: () => request<WorkItem[]>('/queue'),
+  retryWork: (item: WorkItem) => request<WorkItem>(`/queue/${item.kind}/${id(item.id)}/retry`, {}),
   getAudit: () => request<AuditEvent[]>('/audit'),
   getSummary: () => request<KPISummary>('/metrics/summary'),
   getPipelines: () => request<PipelineSummary[]>('/metrics/pipelines'),
@@ -72,6 +83,11 @@ export const apiClient = {
 
   /** Demo only: the customer pays. */
   simulatePayment: (caseId: string) => request<unknown>(`/demo/cases/${id(caseId)}/pay`, {}),
+
+  /** Demo only. Without an amount (smallest unit), all that is left is refunded. */
+  simulateRefund: (caseId: string, amount?: number) => request<unknown>(`/demo/cases/${id(caseId)}/refund`, { amount }),
+  simulateDispute: (caseId: string, state: 'OPEN' | 'WON' | 'LOST') =>
+    request<unknown>(`/demo/cases/${id(caseId)}/dispute`, { state }),
 
   /** Demo only: creates a case and returns its id. */
   async simulateScenario(provider: ProviderName, scenario: DemoScenario): Promise<string> {

@@ -18,6 +18,7 @@ from app.db.session import get_db
 from app.domain.enums import TERMINAL_STATUSES, AuditEventType, CaseStatus, PipelineType
 from app.domain.money import to_inr_paise
 from app.evaluation.batch_runner import run_batch
+from app.services import books
 
 router = APIRouter(prefix="/metrics", tags=["metrics"])
 
@@ -35,10 +36,11 @@ def _total_inr(amounts) -> float:
     return paise_to_inr(sum(to_inr_paise(amount or 0, currency) or 0 for amount, currency in amounts))
 
 
-def _case_stats(cases: list) -> dict:
-    """Totals for a set of case rows. Amounts in rupees."""
+def _case_stats(cases: list, given_back: set[str]) -> dict:
+    """Totals for a set of case rows. Amounts in rupees. A case whose money was
+    completely given back does not count as recovered."""
     open_cases = [c for c in cases if c.status not in _TERMINAL]
-    recovered = [c for c in cases if c.status in _RECOVERED]
+    recovered = [c for c in cases if c.status in _RECOVERED and c.id not in given_back]
     automated = [c for c in cases if c.status in _ACTED and not c.approval_required]
     escalated = [c for c in cases if c.status == CaseStatus.ESCALATED.value]
     return {
@@ -55,10 +57,15 @@ def _case_stats(cases: list) -> dict:
     }
 
 
+def _given_back(totals: dict[str, books.Totals]) -> set[str]:
+    return {case_id for case_id, t in totals.items() if t.recovered and t.net <= 0}
+
+
 def _load_cases(db: Session) -> list:
     return list(
         db.execute(
             select(
+                RecoveryCase.id,
                 RecoveryCase.pipeline,
                 RecoveryCase.status,
                 RecoveryCase.amount,
@@ -74,7 +81,7 @@ def _load_cases(db: Session) -> list:
 @router.get("/summary")
 def get_summary(db: Session = Depends(get_db)):
     cases = _load_cases(db)
-    recovered = db.execute(select(RecoveryLedger.recovered_amount, RecoveryLedger.currency))
+    totals = books.totals_by_case(db)
     safety_blocks = db.scalar(
         select(func.count())
         .select_from(AuditLog)
@@ -82,8 +89,11 @@ def get_summary(db: Session = Depends(get_db)):
     )
     return {
         "data": {
-            **_case_stats(cases),
-            "gross_recovered_amount": _total_inr(recovered),
+            **_case_stats(cases, _given_back(totals)),
+            "gross_recovered_amount": _total_inr((t.recovered, t.currency) for t in totals.values()),
+            "net_recovered_amount": _total_inr((t.net, t.currency) for t in totals.values()),
+            "refunded_amount": _total_inr((t.refunded, t.currency) for t in totals.values()),
+            "disputed_amount": _total_inr((t.held + t.lost, t.currency) for t in totals.values()),
             "cases_without_inr_rate": sum(to_inr_paise(1, c.currency) is None for c in cases),
             "safety_gate_blocks": safety_blocks,
         },
@@ -95,12 +105,12 @@ def get_summary(db: Session = Depends(get_db)):
 def get_pipeline_summaries(db: Session = Depends(get_db)):
     """Per-pipeline breakdown for the Overview and Pipelines screens."""
     cases = _load_cases(db)
+    totals = books.totals_by_case(db)
+    given_back = _given_back(totals)
     ledger = list(
         db.execute(
             select(
                 RecoveryLedger.pipeline,
-                RecoveryLedger.recovered_amount,
-                RecoveryLedger.currency,
                 RecoveryLedger.verified_at,
                 RecoveryCase.created_at,
             ).join(RecoveryCase, RecoveryCase.id == RecoveryLedger.case_id)
@@ -116,8 +126,8 @@ def get_pipeline_summaries(db: Session = Depends(get_db)):
         result.append(
             {
                 "pipeline": pipeline.value,
-                **_case_stats(rows),
-                "recovered_amount": _total_inr((e.recovered_amount, e.currency) for e in paid),
+                **_case_stats(rows, given_back),
+                "recovered_amount": _total_inr((totals[c.id].net, c.currency) for c in rows if c.id in totals),
                 "top_reason": causes.most_common(1)[0][0] if causes else None,
                 "avg_recovery_minutes": round(sum(minutes) / len(minutes), 1) if minutes else None,
             }

@@ -29,7 +29,7 @@ export const ProductLandingScreen: React.FC<ProductLandingScreenProps> = ({ eval
     'The payment is not already captured',
     'No dispute, and the customer has not opted out',
     `At most ${settings.max_contacts_per_case} contacts per case`,
-    `No messages from ${settings.quiet_hours_start} to ${settings.quiet_hours_end} IST`,
+    `No messages from ${settings.quiet_hours_start} to ${settings.quiet_hours_end}, customer's local time`,
     'Only one active payment link',
     'The amount is not more than what is owed',
     `At most ${settings.max_case_attempts} attempts, within ${settings.case_max_age_hours} hours`,
