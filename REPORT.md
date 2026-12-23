@@ -33,7 +33,7 @@ python -c "from app.evaluation.batch_runner import run_batch; import json; print
 ```
 
 ## Tests
-66 pass and 0 fail, on Python 3.12 with the pinned dependencies and the network blocked. The 10 earlier failures expected the old API format (for example paise instead of rupees), so those tests were updated.
+66 pass and 0 fail, on Python 3.12 with the network blocked and on Python 3.11 in CI, both with the pinned dependencies. The 10 earlier failures expected the old API format (for example paise instead of rupees), so those tests were updated.
 
 Checked in a browser, from a clean copy with a new SQLite database:
 - All three pipelines, from failure to recovery
@@ -43,8 +43,7 @@ Checked in a browser, from a clean copy with a new SQLite database:
 - All ten screens, with no console errors
 
 **Not checked yet**
-- The CI workflow has not run, because it has not been pushed
-- PostgreSQL and Docker Compose (CI covers the PostgreSQL migrations)
+- Docker Compose, and the app itself on PostgreSQL (CI checks only the migrations there)
 - Real Razorpay, email, voice and LLM calls
 
 ## Open issues

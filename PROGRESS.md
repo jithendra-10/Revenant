@@ -6,7 +6,7 @@ Updated after every change. Newest entry first. The plan is in [PLAN.md](PLAN.md
 
 | Phase | Status |
 |---|---|
-| 1. Make it work and make it honest | Code finished; first CI run and key revocation left |
+| 1. Make it work and make it honest | Code finished and CI passing; key revocation left |
 | 2. Support any payment provider | Not started |
 | 3. Make it safe with money | Not started |
 | 4. Fraud risk check | Not started |
@@ -16,7 +16,7 @@ Updated after every change. Newest entry first. The plan is in [PLAN.md](PLAN.md
 
 **Tests:** 66 pass, 0 fail (2026-12-23)
 
-**Next:** push so CI runs for the first time, then Phase 2.
+**Next:** merge `phase-1-real-data` into `main`, then Phase 2.
 
 **Waiting on the project owner:** revoke the exposed LLM key and put a new one in `.env` and `backend/.env`.
 
@@ -41,7 +41,7 @@ Phase 1, console:
 - Removed "Defer" from approvals because it rejected the case.
 - One port, 5173. Removed unused packages.
 
-Checks: updated the 10 failing tests to the current API, added 29 more, added a CI workflow, and ran the demo in a browser from a clean copy.
+Checks: updated the 10 failing tests to the current API, added 29 more, added a CI workflow, and ran the demo in a browser from a clean copy. The first CI run passed, including the migrations on PostgreSQL.
 
 ### 2026-12-22
 - Added a topic coverage table to the plan, and refunds, disputes and chargebacks to Phase 3.

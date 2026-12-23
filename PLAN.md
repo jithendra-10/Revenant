@@ -35,7 +35,7 @@ What a payments project should cover, and where this one does.
 - [x] Block actions on stopped and finished cases
 - [x] Return 409, not 500, when a case is rejected twice
 - [x] Fix the 10 failing tests
-- [ ] Run tests automatically on GitHub (workflow written; it runs once pushed)
+- [x] Run tests automatically on GitHub
 
 **Done when:** a new clone runs from the README, the full demo uses real backend data, and all tests pass in CI.
 
