@@ -14,9 +14,9 @@ Updated after every change. Newest entry first. The plan is in [PLAN.md](PLAN.md
 | 6. Recovery model | Not started |
 | 7. Prove it | Not started |
 
-**Tests:** 365 pass, 0 fail (2026-12-23, on SQLite on the development machine). The last CI run was Phase 4, with 306.
+**Tests:** 365 pass, 0 fail (2026-12-23, in CI; 361 of them also on PostgreSQL)
 
-**Next:** let CI run Phase 5 on PostgreSQL and merge it, then Phase 6 (recovery model).
+**Next:** merge Phase 5, then Phase 6 (recovery model).
 
 **Waiting on the project owner:**
 - Revoke the exposed LLM key and put a new one in `.env` and `backend/.env`.
@@ -35,7 +35,7 @@ Phase 5, finance-grade controls:
 - **Demo.** One click per role, without passwords. These accounts stop working when demo mode is off.
 - Migration `0006` adds the accounts, encrypts existing customer data and seals the existing audit log. One new package, `cryptography`: run `pip install -r requirements.txt` again.
 
-Checks: 59 more tests, including every route with every role and a migration of old data. The sign-in, a refused approval, an approval, and an audit entry edited directly in the database were checked in a browser. The fraud simulation gives the same numbers as before.
+Checks: 59 more tests, including every route with every role and a migration of old data. The sign-in, a refused approval, an approval, and an audit entry edited directly in the database were checked in a browser. The fraud simulation gives the same numbers as before. CI passed the backend on SQLite and PostgreSQL. The first frontend check failed: the project has no React type definitions, and the development machine found some outside the project. Fixed in `App.tsx`.
 
 Phase 4, fraud risk check:
 - **Rules** look at recent payment attempts by the same customer or with the same card: many failures, many cards, many customers on one card, one amount failing for many strangers, an unusual amount, and cards the bank reports as stolen.

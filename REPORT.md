@@ -104,7 +104,7 @@ Run it from `backend/`: `pip install -r requirements-ml.txt`, download [creditca
 - There is no second factor, single sign-on or limit per IP address. Somebody who knows a username can keep that account locked with wrong passwords.
 
 ## Tests
-365 pass and 0 fail on SQLite, locally (Python 3.12, network blocked). CI has not run Phase 5 yet, so the audit chain's lock and migration `0006` are **untested on PostgreSQL**. For Phase 4, CI passed 306 tests on SQLite and 303 on PostgreSQL.
+365 pass and 0 fail on SQLite, locally (Python 3.12, network blocked) and in CI (Python 3.11). CI also runs 361 of them on PostgreSQL, all passing; the other 4 test the migrations. CI runs the migrations on PostgreSQL separately, but on an empty database: converting existing data in `0006` is tested on SQLite only.
 
 One suite ([`test_every_provider.py`](backend/tests/providers/test_every_provider.py)) runs against all three providers. It sends signed webhooks in each provider's own format and covers forged and repeated events, all three pipelines, approval, missed webhooks and provider outages.
 

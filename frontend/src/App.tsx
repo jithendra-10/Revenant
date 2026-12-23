@@ -102,7 +102,7 @@ export default function App() {
   );
 }
 
-function Console({ user, onSessionEnd }: { user: SignedInUser; onSessionEnd: () => void }) {
+const Console: React.FC<{ user: SignedInUser; onSessionEnd: () => void }> = ({ user, onSessionEnd }) => {
   const canOperate = user.permissions.includes('operate');
   const canApprove = user.permissions.includes('approve');
   const [currentTab, setCurrentTab] = useState<NavigationTab>('OVERVIEW');
@@ -458,4 +458,4 @@ function Console({ user, onSessionEnd }: { user: SignedInUser; onSessionEnd: () 
       )}
     </div>
   );
-}
+};
