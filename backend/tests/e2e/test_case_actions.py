@@ -46,13 +46,13 @@ def test_execute_cannot_skip_approval(client):
 
 
 @pytest.mark.parametrize("prefix", ["/cases", "/approvals"])
-def test_rejecting_twice_is_a_conflict(client, prefix):
+def test_rejecting_twice_is_a_conflict(client, approver, prefix):
     case_id = _fail(client, amount=1500000)
-    assert client.post(f"{prefix}/{case_id}/reject", json={"reason": "no"}).status_code == 200
+    assert approver.post(f"{prefix}/{case_id}/reject", json={"reason": "no"}).status_code == 200
     assert _status(client, case_id) == "STOPPED"
 
-    assert client.post(f"{prefix}/{case_id}/reject", json={"reason": "no"}).status_code == 409
-    assert client.post(f"{prefix}/{case_id}/approve", json={}).status_code == 409
+    assert approver.post(f"{prefix}/{case_id}/reject", json={"reason": "no"}).status_code == 409
+    assert approver.post(f"{prefix}/{case_id}/approve", json={}).status_code == 409
 
 
 @pytest.mark.parametrize("route", ["stop", "recommend"])

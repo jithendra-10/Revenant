@@ -263,11 +263,11 @@ def test_two_people_cannot_change_one_case_at_once(db_session):
             second.commit()
 
 
-def test_approve_twice_at_once_makes_one_link(client):
+def test_approve_twice_at_once_makes_one_link(client, approver):
     large = {"provider": "stripe", "amount": 50000}
     case_id = client.post("/demo/events/replay", json=large).json()["data"]["case_id"]
     codes = _at_the_same_time(
-        *[lambda _db: client.post(f"/cases/{case_id}/approve", json={}).status_code] * 4
+        *[lambda _db: approver.post(f"/cases/{case_id}/approve", json={}).status_code] * 4
     )
     assert codes.count(200) == 1 and set(codes) <= {200, 409}
     assert len(get_simulator("stripe").links) + len(get_simulator("stripe").orders) >= 1

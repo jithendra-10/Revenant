@@ -9,6 +9,7 @@ import logging
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.crypto import email_key
 from app.db.models import Dispute, RecoveryCase, utcnow
 from app.db.repositories import (
     find_case_for_payment,
@@ -276,7 +277,7 @@ def _customer_cases(db: Session, email: str | None) -> list[RecoveryCase]:
     return list(
         db.scalars(
             select(RecoveryCase).where(
-                func.lower(RecoveryCase.customer_email) == email.lower(),
+                RecoveryCase.customer_email_key == email_key(email),
                 RecoveryCase.status.in_([s.value for s in OPEN_STATUSES]),
             )
         )
@@ -286,7 +287,7 @@ def _customer_cases(db: Session, email: str | None) -> list[RecoveryCase]:
 def has_pausing_dispute(db: Session, case_id: str | None, email: str | None) -> bool:
     who = Dispute.case_id == case_id
     if email:
-        who = who | (func.lower(Dispute.customer_email) == email.lower())
+        who = who | (Dispute.customer_email_key == email_key(email))
     return bool(
         db.scalar(select(func.count()).select_from(Dispute).where(who, Dispute.state.in_(_PAUSING_DISPUTES)))
     )

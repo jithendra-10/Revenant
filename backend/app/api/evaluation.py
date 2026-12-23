@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.api.security import may_operate
 from app.config import Settings, get_settings
 from app.db.models import EvaluationRun
 from app.db.session import get_db
@@ -16,7 +17,7 @@ class RunEvaluationRequest(BaseModel):
     batch_size: int = 500
 
 
-@router.post("/run")
+@router.post("/run", dependencies=[Depends(may_operate)])
 def run_evaluation(
     body: RunEvaluationRequest, db: Session = Depends(get_db), settings: Settings = Depends(get_settings)
 ):

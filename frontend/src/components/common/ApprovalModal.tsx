@@ -7,6 +7,7 @@ import { ShieldAlert, CheckCircle, XCircle, X } from 'lucide-react';
 interface ApprovalModalProps {
   caseData: RecoveryCase;
   approvalThreshold: number;
+  username: string;
   onClose: () => void;
   onApprove: (caseId: string, note: string) => void;
   onReject: (caseId: string, reason: string) => void;
@@ -22,6 +23,7 @@ const Fact: React.FC<{ label: string; value: string }> = ({ label, value }) => (
 export const ApprovalModal: React.FC<ApprovalModalProps> = ({
   caseData,
   approvalThreshold,
+  username,
   onClose,
   onApprove,
   onReject,
@@ -116,7 +118,7 @@ export const ApprovalModal: React.FC<ApprovalModalProps> = ({
         </div>
 
         <div className="px-5 py-3 bg-[#090D16] border-t border-slate-800 flex items-center justify-between rounded-b-lg">
-          <span className="text-[10px] text-slate-500">Recorded as "operator". There is no login yet.</span>
+          <span className="text-[10px] text-slate-500">Recorded as {username}.</span>
           <div className="flex items-center gap-2">
             <button onClick={onClose} className="px-3 py-1.5 rounded-md text-xs text-slate-400 hover:text-slate-200 hover:bg-slate-800">
               Cancel

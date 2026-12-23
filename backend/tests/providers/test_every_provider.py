@@ -129,13 +129,13 @@ def test_repeated_failure_of_one_payment_makes_one_case(client, name, sim, small
     assert len(sim.links) == 1
 
 
-def test_large_amount_waits_for_a_person(client, name, sim, small):
+def test_large_amount_waits_for_a_person(client, approver, name, sim, small):
     large = {**small, "amount": small["amount"] * 4}
     case_id = send(client, name, sim.fail_payment(OTP, **large))["case_id"]
     assert case_of(client, case_id)["status"] == "APPROVAL_REQUIRED"
     assert sim.links == {}
 
-    assert client.post(f"/cases/{case_id}/approve", json={}).status_code == 200
+    assert approver.post(f"/cases/{case_id}/approve", json={}).status_code == 200
     assert case_of(client, case_id)["status"] == "PAYMENT_PENDING"
     assert len(sim.links) == 1
 

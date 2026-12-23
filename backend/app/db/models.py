@@ -7,9 +7,11 @@ only server-side, provider-verified values may be written here.
 from datetime import datetime, timezone
 
 from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
+from app.crypto import email_key
 from app.db.session import Base
+from app.db.types import EncryptedJSON, EncryptedText
 from app.utils.ids import generate_id
 
 
@@ -29,7 +31,19 @@ class QueueFields:
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
-class RecoveryCase(Base):
+class CustomerEmailFields:
+    """The email is encrypted, so rows are found by a key made from it. The key
+    is always set together with the email."""
+
+    customer_email_key: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+
+    @validates("customer_email")
+    def _set_email_key(self, _name: str, value: str | None) -> str | None:
+        self.customer_email_key = email_key(value)
+        return value
+
+
+class RecoveryCase(CustomerEmailFields, Base):
     __tablename__ = "recovery_cases"
     # Every update checks and raises `version`. If two requests change one case
     # at the same time, the second fails (StaleDataError) and nothing it did is
@@ -48,8 +62,8 @@ class RecoveryCase(Base):
 
     merchant_id: Mapped[str] = mapped_column(String, nullable=False, default="demo_merchant")
     customer_id: Mapped[str | None] = mapped_column(String, nullable=True)
-    customer_email: Mapped[str | None] = mapped_column(String, nullable=True)
-    customer_phone: Mapped[str | None] = mapped_column(String, nullable=True)
+    customer_email: Mapped[str | None] = mapped_column(EncryptedText("recovery_cases.customer_email"), nullable=True)
+    customer_phone: Mapped[str | None] = mapped_column(EncryptedText("recovery_cases.customer_phone"), nullable=True)
 
     payment_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
     order_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
@@ -111,15 +125,16 @@ class EventStore(QueueFields, Base):
     provider: Mapped[str] = mapped_column(String, nullable=False)
     event_id: Mapped[str] = mapped_column(String, nullable=False)
     event_type: Mapped[str] = mapped_column(String, nullable=False)
-    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+    payload: Mapped[dict] = mapped_column(EncryptedJSON("event_store.payload"), nullable=False)
     case_id: Mapped[str | None] = mapped_column(String, nullable=True)
     # The provider's event in our own format; the worker needs nothing else.
-    normalized: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    normalized: Mapped[dict | None] = mapped_column(EncryptedJSON("event_store.normalized"), nullable=True)
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class AuditLog(Base):
-    """Append-only. Never update or delete a row (spec section 24)."""
+    """Append-only. Never update or delete a row (spec section 24): it breaks the
+    chain in db/audit_chain.py, which numbers and seals the rows."""
 
     __tablename__ = "audit_log"
 
@@ -133,6 +148,9 @@ class AuditLog(Base):
     event_metadata: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     result: Mapped[str | None] = mapped_column(String, nullable=True)
     timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Set right before the commit. A row without them did not come from this app.
+    seq: Mapped[int | None] = mapped_column(Integer, nullable=True, unique=True)
+    hash: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
 class RecoveryLedger(Base):
@@ -249,8 +267,8 @@ class TrackedOrder(Base):
     merchant_id: Mapped[str] = mapped_column(String, default="demo_merchant")
     amount: Mapped[int] = mapped_column(Integer, nullable=False)
     currency: Mapped[str] = mapped_column(String, default="INR")
-    customer_email: Mapped[str | None] = mapped_column(String, nullable=True)
-    customer_phone: Mapped[str | None] = mapped_column(String, nullable=True)
+    customer_email: Mapped[str | None] = mapped_column(EncryptedText("tracked_orders.customer_email"), nullable=True)
+    customer_phone: Mapped[str | None] = mapped_column(EncryptedText("tracked_orders.customer_phone"), nullable=True)
     # PENDING | CASE_CREATED | SKIPPED_PAID | HANDED_OFF_TO_A
     scan_status: Mapped[str] = mapped_column(String, default="PENDING")
     case_id: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -274,8 +292,8 @@ class CustomerContact(Base):
 
 
 class PaymentAttempt(Base):
-    """Every payment attempt we hear of, for the fraud rules. The card or UPI id
-    is stored only as a hash."""
+    """Every payment attempt we hear of, for the fraud rules. The customer and the
+    card or UPI id are stored only as keys (see crypto.lookup_key)."""
 
     __tablename__ = "payment_attempts"
 
@@ -327,7 +345,7 @@ class LedgerLine(Base):
     amount: Mapped[int] = mapped_column(Integer, nullable=False)  # smallest unit
 
 
-class Dispute(Base):
+class Dispute(CustomerEmailFields, Base):
     __tablename__ = "disputes"
     __table_args__ = (UniqueConstraint("provider", "dispute_id", name="uq_disputes_provider_dispute"),)
 
@@ -336,7 +354,7 @@ class Dispute(Base):
     dispute_id: Mapped[str] = mapped_column(String, nullable=False)
     payment_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
     case_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
-    customer_email: Mapped[str | None] = mapped_column(String, nullable=True)
+    customer_email: Mapped[str | None] = mapped_column(EncryptedText("disputes.customer_email"), nullable=True)
     amount: Mapped[int] = mapped_column(Integer, nullable=False)
     currency: Mapped[str] = mapped_column(String, nullable=False)
     state: Mapped[str] = mapped_column(String, nullable=False)  # see DisputeState
@@ -356,3 +374,26 @@ class ReconciliationRun(Base):
     checked: Mapped[int] = mapped_column(Integer, default=0)
     not_checked: Mapped[int] = mapped_column(Integer, default=0)
     issues: Mapped[list] = mapped_column(JSON, default=list)
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: generate_id("user"))
+    username: Mapped[str] = mapped_column(String, nullable=False, unique=True)
+    role: Mapped[str] = mapped_column(String, nullable=False)  # see Role
+    password_hash: Mapped[str | None] = mapped_column(String, nullable=True)  # none for the demo accounts
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    demo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)  # only works in demo mode
+    failed_logins: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class UserSession(Base):
+    __tablename__ = "user_sessions"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)  # hash of the token in the cookie
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

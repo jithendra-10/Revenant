@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api.security import may_operate
 from app.api.serializers import ledger_to_dict, reconciliation_to_dict, transaction_to_dict
 from app.db.models import LedgerTransaction, ReconciliationRun, RecoveryLedger
 from app.db.session import get_db
@@ -56,7 +57,7 @@ def latest_reconciliation(db: Session = Depends(get_db)):
     return {"data": reconciliation_to_dict(run) if run else None}
 
 
-@router.post("/reconciliation")
+@router.post("/reconciliation", dependencies=[Depends(may_operate)])
 def run_reconciliation(db: Session = Depends(get_db)):
     """Compare the ledger with the providers now. It changes nothing else."""
     return {"data": reconciliation_to_dict(reconciliation.run(db))}

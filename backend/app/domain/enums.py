@@ -196,6 +196,36 @@ class AuditEventType(str, Enum):
     RECOVERY_PAUSED = "RECOVERY_PAUSED"
     RECOVERY_UNPAUSED = "RECOVERY_UNPAUSED"
     FRAUD_RISK_FOUND = "FRAUD_RISK_FOUND"
+    MANUAL_REQUEST = "MANUAL_REQUEST"  # a person asked for something that the system then does
+    SIGNED_IN = "SIGNED_IN"
+    SIGNED_OUT = "SIGNED_OUT"
+    SIGN_IN_FAILED = "SIGN_IN_FAILED"
+    ACCESS_DENIED = "ACCESS_DENIED"
+    USER_CREATED = "USER_CREATED"
+    USER_CHANGED = "USER_CHANGED"
+
+
+class Role(str, Enum):
+    VIEWER = "viewer"
+    OPERATOR = "operator"
+    APPROVER = "approver"
+    ADMIN = "admin"
+
+
+class Permission(str, Enum):
+    OPERATE = "operate"  # work on cases: run, stop, recheck, retry
+    APPROVE = "approve"
+    MANAGE_USERS = "manage_users"
+
+
+# Everyone who is signed in can read. The duties are separate on purpose: who
+# works on a case cannot approve it, and who hands out roles can do neither.
+PERMISSIONS: dict[Role, frozenset[Permission]] = {
+    Role.VIEWER: frozenset(),
+    Role.OPERATOR: frozenset({Permission.OPERATE}),
+    Role.APPROVER: frozenset({Permission.APPROVE}),
+    Role.ADMIN: frozenset({Permission.MANAGE_USERS}),
+}
 
 
 class WorkStatus(str, Enum):

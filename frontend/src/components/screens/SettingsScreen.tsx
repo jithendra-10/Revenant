@@ -1,13 +1,15 @@
 import React from 'react';
-import { PolicySettings } from '../../types';
+import { PolicySettings, SignedInUser } from '../../types';
 import { formatINR, formatPercent, PROVIDER_LABELS } from '../../lib/formatters';
+import { AccountsPanel, OwnPasswordPanel } from './AccountsPanel';
 import { Lock } from 'lucide-react';
 
 interface SettingsScreenProps {
   settings: PolicySettings;
+  user: SignedInUser;
 }
 
-export const SettingsScreen: React.FC<SettingsScreenProps> = ({ settings }) => {
+export const SettingsScreen: React.FC<SettingsScreenProps> = ({ settings, user }) => {
   const rows: Array<[string, string, string]> = [
     ['Human approval above', formatINR(settings.approval_threshold_inr), 'APPROVAL_THRESHOLD_INR'],
     ['Lowest recovery score to act on', formatPercent(settings.confidence_abstain_threshold, 0), 'CONFIDENCE_ABSTAIN_THRESHOLD'],
@@ -64,6 +66,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ settings }) => {
           </tbody>
         </table>
       </div>
+
+      {user.permissions.includes('manage_users') && <AccountsPanel user={user} />}
+      {!user.demo && <OwnPasswordPanel />}
     </div>
   );
 };

@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.db.models import QueueFields, utcnow
 from app.domain.enums import WorkStatus
+from app.redact import redact
 
 # Longer than any one piece of work can take (every network call has a timeout).
 LOCK_SECONDS = 180
@@ -70,7 +71,7 @@ def wait_until(row: QueueFields, when: datetime, reason: str) -> None:
 
 def fail_attempt(row: QueueFields, error: str, *, permanent: bool = False) -> bool:
     """Plan another try, or give up. Returns True when it gave up."""
-    row.last_error = error[:500]
+    row.last_error = redact(error)[:500]
     if permanent or row.attempts >= MAX_ATTEMPTS:
         finish(row, WorkStatus.FAILED.value)
         return True

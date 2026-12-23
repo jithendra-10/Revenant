@@ -6,12 +6,15 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.common import api_error
+from app.api.security import may_operate
 from app.api.serializers import iso
 from app.db.models import ActionRecord, EventStore
+from app.db.repositories import record_audit
 from app.db.session import get_db
-from app.domain.enums import WorkStatus
+from app.domain.enums import AuditEventType, WorkStatus
 from app.ingestion.events import process_event
 from app.services import actions, work_queue
+from app.services.auth import CurrentUser
 
 router = APIRouter(tags=["work queues"])
 
@@ -59,7 +62,9 @@ def get_event(stored_id: str, db: Session = Depends(get_db)):
 
 
 @router.post("/queue/{kind}/{row_id}/retry")
-def retry(kind: str, row_id: str, db: Session = Depends(get_db)):
+def retry(
+    kind: str, row_id: str, user: CurrentUser = Depends(may_operate), db: Session = Depends(get_db)
+):
     """Give failed work a new start, after someone has fixed the cause."""
     model = {"event": EventStore, "action": ActionRecord}.get(kind)
     row = db.get(model, row_id) if model else None
@@ -69,6 +74,13 @@ def retry(kind: str, row_id: str, db: Session = Depends(get_db)):
         raise api_error(409, "NOT_FAILED", f"Only failed work can be retried (status {row.status})")
     if kind == "event" and row.normalized is None:
         raise api_error(409, "CANNOT_RETRY", "This event is from an older version. Send it again from the provider.")
+    record_audit(
+        db,
+        case_id=row.case_id,
+        event_type=AuditEventType.MANUAL_REQUEST,
+        actor=user.username,
+        metadata={"request": "retry", kind: row_id},
+    )
     work_queue.requeue(row)
     db.commit()
     if kind == "event":

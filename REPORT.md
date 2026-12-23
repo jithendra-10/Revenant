@@ -3,7 +3,7 @@
 What was checked, what was found and what the numbers are. Last updated 2026-12-23.
 
 ## Summary
-The backend design is sound: fixed rules decide, the LLM only explains, and people approve large amounts. The same recovery flow now works for Razorpay, Stripe and PayPal, and all tests pass. Crashes and repeated events no longer lose or double an action, and refunds and disputes are booked. Common card-testing attacks are blocked, though careful attackers still get through. It is still a demo: payments are simulated and there is no login.
+The backend design is sound: fixed rules decide, the LLM only explains, and people approve large amounts. The same recovery flow now works for Razorpay, Stripe and PayPal, and all tests pass. Crashes and repeated events no longer lose or double an action, and refunds and disputes are booked. Common card-testing attacks are blocked, though careful attackers still get through. Approving needs the right role, and changes to the audit log are found. It is still a demo: payments are simulated.
 
 ## Simulation results
 Synthetic data, Pipeline A only, 500 cases, seed 42.
@@ -83,8 +83,28 @@ Total cost is the fraud let through plus €5 for each payment a person reviews.
 
 Run it from `backend/`: `pip install -r requirements-ml.txt`, download [creditcard.arff](https://www.openml.org/data/v1/download/1673544/creditcard.arff) (151 MB), then `python -m app.evaluation.fraud_benchmark creditcard.arff`. Source: Dal Pozzolo et al., *Calibrating Probability with Undersampling for Unbalanced Classification*, IEEE CIDM 2015.
 
+## Security
+**Goal of Phase 5:** an unauthorised user cannot approve anything, and editing an old audit row is detected.
+
+| Goal | How it is tested | Result |
+|---|---|---|
+| Nothing is open by accident | Every route is called without a sign-in | 401, except 5 listed routes |
+| Each role does only its own work | Every restricted route is called with every role | 403 unless the role allows it |
+| Only an approver approves | The other three roles try, on both approval routes | Refused, case unchanged, attempt recorded |
+| A changed audit log is found | Edit, delete, renumber or insert rows directly in the database; put in a new hash without the key | First bad entry named |
+| Parallel work keeps one chain | 6 writers at once, 60 entries | Intact, no gaps |
+| No readable customer data | Every column of every table is searched after a recovery, with each provider | Nothing found |
+
+**Limits**
+- The audit chain alone does not show that the *newest* entries were cut off, or that an old backup was put back. `verify-audit` prints a checkpoint for that; somebody has to keep it outside the database and pass it in next time.
+- Anyone with both the database and `DATA_KEY` can read everything and rebuild the chain. The key is an environment variable, not in a key management service.
+- Entries from before migration `0006` were sealed as they were then. Earlier changes to them cannot be seen.
+- An admin cannot approve, but could create an approver account for themselves. That is recorded, not prevented.
+- Removing emails and phone numbers from logs works by pattern. Names and addresses in free text are not recognised.
+- There is no second factor, single sign-on or limit per IP address. Somebody who knows a username can keep that account locked with wrong passwords.
+
 ## Tests
-306 pass and 0 fail on SQLite, locally (Python 3.12, network blocked) and in CI (Python 3.11). CI also runs 303 of them on PostgreSQL, all passing; the other 3 test the migrations, which CI runs there separately.
+365 pass and 0 fail on SQLite, locally (Python 3.12, network blocked). CI has not run Phase 5 yet, so the audit chain's lock and migration `0006` are **untested on PostgreSQL**. For Phase 4, CI passed 306 tests on SQLite and 303 on PostgreSQL.
 
 One suite ([`test_every_provider.py`](backend/tests/providers/test_every_provider.py)) runs against all three providers. It sends signed webhooks in each provider's own format and covers forged and repeated events, all three pipelines, approval, missed webhooks and provider outages.
 
@@ -105,6 +125,7 @@ Checked in a browser, from a clean copy with a new SQLite database:
 - All ten screens in Phase 1; Phase 2 rechecked the overview, cases, case detail, approval and ledger
 - Phase 3: refund, lost and won dispute, balances, a planted mismatch, retrying a failed event, settings, and the background worker finishing abandoned work
 - Phase 4: a card-testing attack, its reasons and history, and the approval window for a medium risk
+- Phase 5: sign-in and sign-out as operator, approver and admin, an approval refused and one given, the accounts list, and the audit check before and after a row was edited in the database
 
 **Not checked yet**
 - Docker Compose and the Celery worker
@@ -117,7 +138,9 @@ Checked in a browser, from a clean copy with a new SQLite database:
 | # | Severity | Issue | Phase |
 |---|---|---|---|
 | 1 | Critical | An LLM key is in git history and must be revoked | 1 |
-| 3 | High | No login: anyone who can reach the API can approve cases | 5 |
+| 30 | Medium | `DATA_KEY` cannot be replaced: after a leak, old data would have to be re-encrypted by hand | None planned |
+| 31 | Medium | Original webhooks are kept for ever, encrypted. There is no deletion period and no way to erase one customer | None planned |
+| 32 | Medium | No second factor, single sign-on or limit per IP address | None planned |
 | 25 | Medium | Reconciliation reports differences, but correcting them means sending the event again from the provider's dashboard | 7 |
 | 28 | Medium | Slow attacks, and attacks with a new card and email each time, are not detected | None planned; needs IP or device data |
 | 29 | Low | With PayPal, one card used by many customers is not detected | None planned |
@@ -130,6 +153,9 @@ Checked in a browser, from a clean copy with a new SQLite database:
 ## Fixed
 | Date | Issue |
 |---|---|
+| 2026-12-23 | No login: anyone who could reach the API could approve cases (#3) |
+| 2026-12-23 | The audit log recorded whatever name the client sent |
+| 2026-12-23 | Emails and phone numbers were stored readably, also in the original webhooks |
 | 2026-12-23 | An error could leave a provider action with no record (#5) |
 | 2026-12-23 | The 24-hour contact limit was never enforced (#12), and messages blocked at night were never sent (#13) |
 | 2026-12-23 | Without Redis, locks only worked inside one process (#14) |

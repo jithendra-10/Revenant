@@ -13,9 +13,11 @@ from celery import Celery
 
 from app.config import get_settings
 from app.db.session import SessionLocal
+from app.redact import install_log_redaction
 from app.services import maintenance
 
 settings = get_settings()
+install_log_redaction()
 
 celery_app = Celery("revenant", broker=settings.redis_url, backend=settings.redis_url)
 celery_app.conf.task_default_queue = "revenant"

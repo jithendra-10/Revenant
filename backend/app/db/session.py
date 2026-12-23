@@ -13,7 +13,8 @@ from app.config import get_settings
 
 settings = get_settings()
 
-engine_kwargs = {"future": True}
+# Errors must not quote the values of a failed statement.
+engine_kwargs = {"future": True, "hide_parameters": True}
 if settings.database_url.startswith("sqlite"):
     engine_kwargs["connect_args"] = {"check_same_thread": False, "timeout": 30}
 else:

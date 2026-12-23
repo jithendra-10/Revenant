@@ -14,6 +14,8 @@ import {
   ProviderName,
   ReconciliationRun,
   RecoveryCase,
+  Session,
+  SignedInUser,
   WorkItem,
 } from './types';
 import { apiClient, ApiError, minorUnits } from './services/apiClient';
@@ -35,6 +37,7 @@ import { DecisionReceiptScreen } from './components/screens/DecisionReceiptScree
 import { AuditLogScreen } from './components/screens/AuditLogScreen';
 import { PipelinesScreen } from './components/screens/PipelinesScreen';
 import { SettingsScreen } from './components/screens/SettingsScreen';
+import { SignInScreen } from './components/screens/SignInScreen';
 
 interface AppData {
   metrics: KPISummary;
@@ -54,7 +57,54 @@ const POLL_MS = 4000;
 
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : 'Something went wrong.');
 
+/** Shows the sign-in page until somebody is signed in, and again when the session ends. */
 export default function App() {
+  const [session, setSession] = useState<Session | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (session) return;
+    let timer: number;
+    let stopped = false;
+    const load = async () => {
+      try {
+        const next = await apiClient.getSession();
+        if (!stopped) setSession(next);
+        setError(null);
+      } catch (err) {
+        setError(messageOf(err));
+        if (!stopped) timer = window.setTimeout(load, POLL_MS);
+      }
+    };
+    load();
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+  }, [session]);
+
+  const endSession = useCallback(() => setSession(null), []);
+
+  if (session?.user) return <Console key={session.user.username} user={session.user} onSessionEnd={endSession} />;
+  return (
+    <div id="revenant-app" className="min-h-screen bg-[#070A11] text-slate-100 flex flex-col font-sans">
+      {error && (
+        <div id="backend-error" role="alert" className="px-5 py-2.5 bg-rose-950/80 border-b border-rose-800 text-rose-100 text-xs">
+          {error} Retrying automatically. Start the backend as described in the README.
+        </div>
+      )}
+      {session ? (
+        <SignInScreen demoMode={session.demo_mode} onSignedIn={(user) => setSession({ ...session, user })} />
+      ) : (
+        !error && <p className="p-10 text-center text-xs text-slate-400 font-mono">Loading…</p>
+      )}
+    </div>
+  );
+}
+
+function Console({ user, onSessionEnd }: { user: SignedInUser; onSessionEnd: () => void }) {
+  const canOperate = user.permissions.includes('operate');
+  const canApprove = user.permissions.includes('approve');
   const [currentTab, setCurrentTab] = useState<NavigationTab>('OVERVIEW');
   const [searchQuery, setSearchQuery] = useState('');
   const [demoProvider, setDemoProvider] = useState<ProviderName>('razorpay');
@@ -99,9 +149,10 @@ export default function App() {
       });
       setLoadError(null);
     } catch (err) {
-      setLoadError(messageOf(err));
+      if (err instanceof ApiError && err.status === 401) onSessionEnd();
+      else setLoadError(messageOf(err));
     }
-  }, [loadDetail]);
+  }, [loadDetail, onSessionEnd]);
 
   useEffect(() => {
     // Wait for each load before scheduling the next, so slow answers never pile up.
@@ -221,6 +272,16 @@ export default function App() {
     else setNotice({ text: 'No case is waiting for a payment. Simulate a failure first.', isError: true });
   };
 
+  const signOut = async () => {
+    try {
+      await apiClient.signOut();
+      onSessionEnd();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) onSessionEnd();
+      else setNotice({ text: `You are still signed in. ${messageOf(err)}`, isError: true });
+    }
+  };
+
   const approvalCase = data?.cases.find((c) => c.id === approvalCaseId) ?? null;
 
   return (
@@ -239,6 +300,8 @@ export default function App() {
         onTriggerDemo={triggerDemo}
         onSimulateCapture={payWaitingCase}
         onTestIdempotency={testDuplicate}
+        user={user}
+        onSignOut={signOut}
       />
 
       {loadError && (
@@ -293,6 +356,7 @@ export default function App() {
             <ApprovalCenterScreen
               cases={data.cases}
               approvalThreshold={data.settings.approval_threshold_inr}
+              canApprove={canApprove}
               onReview={setApprovalCaseId}
               onSelectCase={openCase}
             />
@@ -303,6 +367,7 @@ export default function App() {
                 balances={data.balances}
                 reconciliation={data.reconciliation}
                 queue={data.queue}
+                canOperate={canOperate}
                 onReconcile={reconcile}
                 onRetry={retryWork}
                 onSelectCaseId={openCase}
@@ -322,7 +387,7 @@ export default function App() {
           {data && currentTab === 'PIPELINES' && (
             <PipelinesScreen pipelines={data.pipelines} demoMode={data.settings.demo_mode} onTriggerDemo={triggerDemo} />
           )}
-          {data && currentTab === 'SETTINGS' && <SettingsScreen settings={data.settings} />}
+          {data && currentTab === 'SETTINGS' && <SettingsScreen settings={data.settings} user={user} />}
         </main>
       </div>
 
@@ -331,6 +396,8 @@ export default function App() {
           caseId={selectedId}
           detail={detail}
           demoMode={data?.settings.demo_mode ?? false}
+          canOperate={canOperate}
+          canApprove={canApprove}
           onClose={() => setIsCaseOpen(false)}
           onExecute={execute}
           onReview={setApprovalCaseId}
@@ -343,7 +410,7 @@ export default function App() {
           }
           onStop={(caseId) =>
             run(async () => {
-              await apiClient.stop(caseId, 'Stopped by operator');
+              await apiClient.stop(caseId, 'Stopped in the console');
               return 'Recovery stopped for this case.';
             })
           }
@@ -355,6 +422,7 @@ export default function App() {
           key={approvalCase.id}
           caseData={approvalCase}
           approvalThreshold={data.settings.approval_threshold_inr}
+          username={user.username}
           onClose={() => setApprovalCaseId(null)}
           onApprove={(caseId, note) =>
             run(async () => {

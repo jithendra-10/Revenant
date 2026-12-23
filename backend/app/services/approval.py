@@ -9,11 +9,13 @@ from sqlalchemy.orm import Session
 from app.db.models import Approval, RecoveryCase
 from app.db.repositories import record_audit, transition_case
 from app.domain.enums import AuditEventType, CaseStatus
+from app.redact import redact
 
 
 def approve_case(
     db: Session, case: RecoveryCase, *, actor: str, reason: str | None, receipt_id: str | None = None
 ) -> dict:
+    reason = redact(reason) if reason else None
     approval = Approval(case_id=case.id, actor=actor, decision="approved", reason=reason, receipt_id=receipt_id)
     db.add(approval)
     db.flush()
@@ -27,6 +29,7 @@ def approve_case(
 
 
 def reject_case(db: Session, case: RecoveryCase, *, actor: str, reason: str | None) -> Approval:
+    reason = redact(reason) if reason else None
     approval = Approval(case_id=case.id, actor=actor, decision="rejected", reason=reason)
     db.add(approval)
     db.flush()

@@ -5,10 +5,11 @@ import {
   CheckCircle,
   Play,
   SlidersHorizontal,
+  LogOut,
 } from 'lucide-react';
-import { DemoScenario, NavigationTab, ProviderName } from '../../types';
+import { DemoScenario, NavigationTab, ProviderName, SignedInUser } from '../../types';
 import { demoMoney } from '../../services/apiClient';
-import { formatMoney, PROVIDER_LABELS } from '../../lib/formatters';
+import { formatLabel, formatMoney, PROVIDER_LABELS } from '../../lib/formatters';
 
 interface TopBarProps {
   currentTab: NavigationTab;
@@ -21,6 +22,8 @@ interface TopBarProps {
   onTriggerDemo: (scenario: DemoScenario) => void;
   onSimulateCapture: () => void;
   onTestIdempotency: () => void;
+  user: SignedInUser;
+  onSignOut: () => void;
 }
 
 const TITLES: Record<NavigationTab, string> = {
@@ -47,6 +50,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onTriggerDemo,
   onSimulateCapture,
   onTestIdempotency,
+  user,
+  onSignOut,
 }) => {
   const [showDemoMenu, setShowDemoMenu] = useState(false);
   const price = (scenario: DemoScenario) => {
@@ -240,6 +245,22 @@ export const TopBar: React.FC<TopBarProps> = ({
           )}
         </div>
         )}
+
+        <div className="flex items-center gap-2 pl-2.5 border-l border-slate-800">
+          <div id="signed-in-user" className="text-right leading-tight">
+            <div className="text-xs font-semibold text-slate-200">{user.username}</div>
+            <div className="text-[10px] text-slate-400">{formatLabel(user.role)}</div>
+          </div>
+          <button
+            id="btn-sign-out"
+            onClick={onSignOut}
+            aria-label="Sign out"
+            title="Sign out"
+            className="p-1.5 rounded-md text-slate-400 hover:text-slate-200 hover:bg-slate-800"
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
+        </div>
       </div>
     </header>
   );

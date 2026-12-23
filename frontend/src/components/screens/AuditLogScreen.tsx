@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { AuditEvent } from '../../types';
+import { AuditEvent, AuditVerification } from '../../types';
+import { apiClient } from '../../services/apiClient';
 import { downloadFile, formatDateTime, toCSV } from '../../lib/formatters';
-import { ChevronDown, ChevronRight, Download, Filter } from 'lucide-react';
+import { ChevronDown, ChevronRight, Download, Filter, ShieldAlert, ShieldCheck } from 'lucide-react';
 
 interface AuditLogScreenProps {
   auditEvents: AuditEvent[];
@@ -16,6 +17,22 @@ export const AuditLogScreen: React.FC<AuditLogScreenProps> = ({
   const [actorFilter, setActorFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [expandedEventId, setExpandedEventId] = useState<string | null>(null);
+
+  const [verification, setVerification] = useState<AuditVerification | null>(null);
+  const [verifyError, setVerifyError] = useState<string | null>(null);
+  const [isVerifying, setIsVerifying] = useState(false);
+
+  const verify = async () => {
+    setIsVerifying(true);
+    setVerification(null);
+    setVerifyError(null);
+    try {
+      setVerification(await apiClient.verifyAudit());
+    } catch (err) {
+      setVerifyError(err instanceof Error ? err.message : 'Something went wrong.');
+    }
+    setIsVerifying(false);
+  };
 
   const filteredEvents = auditEvents.filter((ev) => {
     if (eventTypeFilter !== 'ALL' && ev.event_type !== eventTypeFilter) return false;
@@ -71,14 +88,43 @@ export const AuditLogScreen: React.FC<AuditLogScreenProps> = ({
           </p>
         </div>
 
-        <button
-          onClick={exportCSV}
-          className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold rounded-md transition text-xs border border-slate-700 font-mono"
-        >
-          <Download className="w-3.5 h-3.5" />
-          <span>Export Audit Log (CSV)</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            id="btn-verify-audit"
+            onClick={verify}
+            disabled={isVerifying}
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold rounded-md transition text-xs border border-slate-700 font-mono disabled:opacity-50"
+          >
+            <ShieldCheck className="w-3.5 h-3.5" />
+            <span>Check for changes</span>
+          </button>
+          <button
+            onClick={exportCSV}
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold rounded-md transition text-xs border border-slate-700 font-mono"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Export Audit Log (CSV)</span>
+          </button>
+        </div>
       </div>
+
+      {verification && (
+        <p
+          id="audit-verification"
+          role="status"
+          className={`flex items-center gap-2 p-3 rounded-md border text-xs ${
+            verification.intact
+              ? 'bg-emerald-950/40 border-emerald-900 text-emerald-200'
+              : 'bg-rose-950/60 border-rose-800 text-rose-100'
+          }`}
+        >
+          {verification.intact ? <ShieldCheck className="w-4 h-4 shrink-0" /> : <ShieldAlert className="w-4 h-4 shrink-0" />}
+          {verification.intact
+            ? `All ${verification.checked} entries are unchanged since they were written.`
+            : `The log was tampered with. ${verification.problem}. The ${verification.checked} entries before that are fine.`}
+        </p>
+      )}
+      {verifyError && <p role="alert" className="text-xs text-rose-300">{verifyError}</p>}
 
       {/* Filters Bar */}
       <div className="p-3 rounded-lg bg-[#0E131F] border border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs font-mono">
@@ -216,6 +262,7 @@ export const AuditLogScreen: React.FC<AuditLogScreenProps> = ({
                               {JSON.stringify(
                                 {
                                   event_id: ev.id,
+                                  number: ev.seq,
                                   timestamp: ev.timestamp,
                                   event_type: ev.event_type,
                                   actor: ev.actor,

@@ -63,7 +63,7 @@ def test_e2e04_already_paid_suppression(client):
     assert all(entry["case_id"] != case_id for entry in ledger)
 
 
-def test_e2e05_high_value_requires_approval(client):
+def test_e2e05_high_value_requires_approval(client, approver):
     replay = client.post(
         "/demo/events/replay",
         json={
@@ -80,7 +80,7 @@ def test_e2e05_high_value_requires_approval(client):
     assert case["approval_required"] is True
     assert case["active_payment_link_id"] is None
 
-    approve = client.post(f"/cases/{case_id}/approve", json={"actor": "test_operator", "reason": "reviewed"})
+    approve = approver.post(f"/cases/{case_id}/approve", json={"actor": "test_operator", "reason": "reviewed"})
     assert approve.status_code == 200
 
     case_after = client.get(f"/cases/{case_id}").json()["data"]
