@@ -74,12 +74,13 @@ def _send_again(db, mail, case, **payload) -> None:
 
 def test_message_waits_for_the_morning(db_session, monkeypatch, policy):
     """The email waits for the morning and is then sent by itself."""
-    policy(quiet_hours_start="22:00", quiet_hours_end="08:00")
     night = datetime(2026, 6, 1, 17, 0, tzinfo=timezone.utc)
     case = failed_case(db_session, "razorpay", phone="+919999999999")
     [mail] = actions_of(db_session, "SEND_EMAIL_RECOVERY")
     case.created_at = night
     _send_again(db_session, mail, case)
+    # Only now: the lines above run at the real time of day.
+    policy(quiet_hours_start="22:00", quiet_hours_end="08:00")
 
     actions.run_action(db_session, mail.id, now=night)
     db_session.expire_all()

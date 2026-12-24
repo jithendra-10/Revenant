@@ -249,7 +249,8 @@ Checked in a browser, from a clean copy with a new SQLite database:
 ## Fixed
 | Date | Issue |
 |---|---|
-| 2026-12-24 | An LLM key was in git history (#1). The project owner deleted it at the provider, so the copy in old commits is useless |
+| 2026-12-24 | An LLM key was in the code and git history (#1). The project owner deleted it at the provider, and this history no longer contains it |
+| 2026-12-24 | One test failed when it ran at night in India |
 | 2026-12-24 | Under load, webhooks were answered after many seconds, late enough for a provider to send them again |
 | 2026-12-24 | In a demo, an admin could switch off a role for every other visitor |
 | 2026-12-24 | The recovery score ignored why the payment failed and was barely better than a coin flip |

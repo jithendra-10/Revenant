@@ -26,9 +26,13 @@ Updated after every change. Newest entry first. The plan is in [PLAN.md](PLAN.md
 ## Log
 
 ### 2026-12-24
+The repository was started again from the state of 2026-12-23, without the earlier drafts. The commits of all seven phases are kept; their pull requests are not.
+
+Fixed a test that failed whenever it ran between 22:00 and 08:00 in India, because its setup used the real time of day.
+
 The demo is online at [revenant-demo.onrender.com](https://revenant-demo.onrender.com), on Render's free plan. Checked there: all four roles can sign in, a Razorpay and a Stripe failure each open a case, every screen loads without errors, and signed-out requests are refused.
 
-The project owner deleted the exposed LLM key at the provider. It is also gone from both `.env` files. Old commits still show it, but it no longer works. Without a key, the AI-written text is skipped.
+The project owner deleted the exposed LLM key at the provider. It is also gone from both `.env` files. Without a key, the AI-written text is skipped.
 
 Phase 7, prove it:
 - **Request ids** link the answer, the log lines and the audit entries of one request. Logs can be JSON.
