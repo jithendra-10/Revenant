@@ -30,7 +30,7 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({ evaluation }) 
     ['Precision', formatPercent(model.precision), 'Of the cases predicted to recover, how many did'],
     ['Recall', formatPercent(model.recall), 'Of the cases that recovered, how many were predicted'],
     ['F1', model.f1.toFixed(3), 'Precision and recall combined'],
-    ['Brier score', model.brier_score.toFixed(3), 'Lower is better. Always guessing 50% gives 0.250'],
+    ['Brier score', model.brier_score.toFixed(3), `Lower is better. The hand-set weights had ${model.hand_set_brier_score.toFixed(3)}`],
   ];
 
   return (
@@ -128,7 +128,11 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({ evaluation }) 
           ))}
         </div>
         <p className="text-[11px] text-slate-500">
-          {model.model_version}: a formula with hand-set weights, not a trained model. Scored on {model.evaluated_cases} unpaid cases.
+          {model.model_version}:{' '}
+          {model.trained_on
+            ? `trained on ${model.trained_on.cases.toLocaleString('en-IN')} synthetic cases, none of them among the ones here.`
+            : 'a formula with hand-set weights, not a trained model.'}{' '}
+          Scored on {model.evaluated_cases} unpaid cases.
         </p>
       </section>
     </div>

@@ -1,9 +1,9 @@
 # Revenant: Report
 
-What was checked, what was found and what the numbers are. Last updated 2026-12-23.
+What was checked, what was found and what the numbers are. Last updated 2026-12-24.
 
 ## Summary
-The backend design is sound: fixed rules decide, the LLM only explains, and people approve large amounts. The same recovery flow now works for Razorpay, Stripe and PayPal, and all tests pass. Crashes and repeated events no longer lose or double an action, and refunds and disputes are booked. Common card-testing attacks are blocked, though careful attackers still get through. Approving needs the right role, and changes to the audit log are found. It is still a demo: payments are simulated.
+The backend design is sound: fixed rules decide, the LLM only explains, and people approve large amounts. The same recovery flow now works for Razorpay, Stripe and PayPal, and all tests pass. Crashes and repeated events no longer lose or double an action, and refunds and disputes are booked. Common card-testing attacks are blocked, though careful attackers still get through. Approving needs the right role, and changes to the audit log are found. The recovery score now comes from a trained model that predicts better than the old formula, on synthetic data. It is still a demo: payments are simulated.
 
 ## Simulation results
 Synthetic data, Pipeline A only, 500 cases, seed 42.
@@ -24,13 +24,47 @@ Revenant recovers about as much as contacting everyone, with 22% fewer contacts 
 - High-value cases are treated as if a person always approves them.
 - Violations are counted by the same rules the safety gate enforces, so zero is expected by design.
 
-**Recovery score quality:** precision 0.49, recall 0.94, F1 0.65, Brier score 0.241. Always predicting 50% gives a Brier score of 0.25, so the score is barely better than a coin flip. It uses hand-set weights, not a trained model.
+**Recovery score quality** on these 500 cases: precision 0.61, recall 0.82, F1 0.70, Brier score 0.219. The hand-set weights had a Brier score of 0.241, and always predicting 50% gives 0.25.
 
 Run it from `backend/`:
 
 ```bash
 python -c "from app.evaluation.batch_runner import run_batch; import json; print(json.dumps(run_batch(seed=42, batch_size=500), indent=2))"
 ```
+
+## Recovery model
+**Goal of Phase 6:** the model beats the hand-set weights on unseen data, or the weights stay. **It does, and it is now used for failed payments.** All data is synthetic.
+
+Two rules were fixed before the test data was used. The model must predict better, with the whole 95% interval on the good side, and Revenant must recover no less money with it.
+
+| 16,948 unseen cases | Brier score | Calibration error | AUC |
+|---|---:|---:|---:|
+| Hand-set weights | 0.2408 | 0.060 | 0.625 |
+| Average per failure reason | 0.2209 | 0.009 | 0.674 |
+| **Logistic regression** (used) | **0.2211** | **0.007** | **0.673** |
+| Gradient boosting | 0.2214 | 0.011 | 0.669 |
+
+The Brier score fell by 0.018 to 0.022 (95% interval). Calibration error is the average gap between predicted and real recovery: 6 points before, 0.7 now.
+
+| Revenant on 20,000 unseen cases | Recovery rate | Contacts | Net recovered |
+|---|---:|---:|---:|
+| Hand-set weights, minimum score 0.40 | 56.4% | 15,417 | ₹7.74 crore |
+| **Model, minimum score 0.25** | **56.4%** | **15,417** | **₹7.74 crore** |
+| Model, minimum score 0.40 | 53.0% | 10,574 | ₹7.28 crore |
+
+**What it shows**
+- **Better predictions, same money.** Contacting a customer costs about ₹12 here, so it pays to contact nearly everyone who may be contacted, and both scores do. The model makes the score on the screen believable. It does not earn more.
+- **The minimum score had to change with the model.** Honest scores are lower: about 27% for a customer with too little money. The old minimum would have dropped them. The new one was chosen on separate tuning data.
+- **Machine learning is not what helped.** Looking at the failure reason is. A plain average per reason does as well as the model.
+- **If the assumed rates are wrong,** the model still beats the hand-set weights in 96% of 1,000 random worlds with moderately different rates, and in 80% with very different ones.
+
+**Limits**
+- The training and test cases come from the same simulator, whose recovery rates are assumptions. The result shows that the model learned them, **not that it works on real customers.** It must be trained again on real outcomes before real use.
+- In the simulator only the failure reason matters. Payment method, time of day and customer history are not used, because the simulator says nothing about them.
+- The score is the chance of recovery *with* help. It does not say how much the help adds, which needs an experiment with real customers.
+- Checkouts and subscriptions still use hand-set weights, because the simulator does not produce such cases.
+
+Run it from `backend/`: `pip install -r requirements-ml.txt`, then `python -m app.evaluation.recovery_training`. Add `--save` to store the model.
 
 ## Fraud check
 ### Attacks stopped, and customers held up
@@ -104,7 +138,7 @@ Run it from `backend/`: `pip install -r requirements-ml.txt`, download [creditca
 - There is no second factor, single sign-on or limit per IP address. Somebody who knows a username can keep that account locked with wrong passwords.
 
 ## Tests
-365 pass and 0 fail on SQLite, locally (Python 3.12, network blocked) and in CI (Python 3.11). CI also runs 361 of them on PostgreSQL, all passing; the other 4 test the migrations. CI runs the migrations on PostgreSQL separately, but on an empty database: converting existing data in `0006` is tested on SQLite only.
+381 pass and 0 fail on SQLite, locally (Python 3.12, network blocked). CI has not run Phase 6 yet. For Phase 5, CI passed 365 tests on SQLite (Python 3.11) and 361 on PostgreSQL, all passing; the other 4 test the migrations. CI runs the migrations on PostgreSQL separately, but on an empty database: converting existing data in `0006` is tested on SQLite only.
 
 One suite ([`test_every_provider.py`](backend/tests/providers/test_every_provider.py)) runs against all three providers. It sends signed webhooks in each provider's own format and covers forged and repeated events, all three pipelines, approval, missed webhooks and provider outages.
 
@@ -125,6 +159,7 @@ Checked in a browser, from a clean copy with a new SQLite database:
 - All ten screens in Phase 1; Phase 2 rechecked the overview, cases, case detail, approval and ledger
 - Phase 3: refund, lost and won dispute, balances, a planted mismatch, retrying a failed event, settings, and the background worker finishing abandoned work
 - Phase 4: a card-testing attack, its reasons and history, and the approval window for a medium risk
+- Phase 6: the Analytics and Settings screens
 - Phase 5: sign-in and sign-out as operator, approver and admin, an approval refused and one given, the accounts list, and the audit check before and after a row was edited in the database
 
 **Not checked yet**
@@ -141,6 +176,7 @@ Checked in a browser, from a clean copy with a new SQLite database:
 | 30 | Medium | `DATA_KEY` cannot be replaced: after a leak, old data would have to be re-encrypted by hand | None planned |
 | 31 | Medium | Original webhooks are kept for ever, encrypted. There is no deletion period and no way to erase one customer | None planned |
 | 32 | Medium | No second factor, single sign-on or limit per IP address | None planned |
+| 33 | Medium | The recovery model is trained on synthetic data only. Real outcomes are stored, but nothing trains on them yet | None planned; needs real customers |
 | 25 | Medium | Reconciliation reports differences, but correcting them means sending the event again from the provider's dashboard | 7 |
 | 28 | Medium | Slow attacks, and attacks with a new card and email each time, are not detected | None planned; needs IP or device data |
 | 29 | Low | With PayPal, one card used by many customers is not detected | None planned |
@@ -153,6 +189,7 @@ Checked in a browser, from a clean copy with a new SQLite database:
 ## Fixed
 | Date | Issue |
 |---|---|
+| 2026-12-24 | The recovery score ignored why the payment failed and was barely better than a coin flip |
 | 2026-12-23 | No login: anyone who could reach the API could approve cases (#3) |
 | 2026-12-23 | The audit log recorded whatever name the client sent |
 | 2026-12-23 | Emails and phone numbers were stored readably, also in the original webhooks |

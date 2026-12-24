@@ -34,7 +34,7 @@ export const ProductLandingScreen: React.FC<ProductLandingScreenProps> = ({ eval
     'Only one active payment link',
     'The amount is not more than what is owed',
     `At most ${settings.max_case_attempts} attempts, within ${settings.case_max_age_hours} hours`,
-    `A recovery score of at least ${formatPercent(settings.confidence_abstain_threshold, 0)}`,
+    `A recovery score of at least ${formatPercent(settings.trained_abstain_threshold, 0)} for failed payments, ${formatPercent(settings.confidence_abstain_threshold, 0)} for checkouts and subscriptions`,
     `Amounts above ${formatINR(settings.approval_threshold_inr)} need human approval`,
   ];
 

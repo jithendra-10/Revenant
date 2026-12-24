@@ -1,13 +1,12 @@
 """Batch evaluation metrics (spec sections 14, 20.13, 30)."""
 from app.config import Settings
 from app.evaluation.dataset import SyntheticCase
-from app.evaluation.policies import BATCH_REFERENCE_TIME, POLICIES, PolicyDecision
+from app.evaluation.policies import POLICIES, PolicyDecision, case_features
 from app.evaluation.simulator import ground_truth_recoverable, simulate_outcome
 from app.ml import pipeline_a_model
-from app.ml.features import build_pipeline_a_features
 
 
-def _model_metrics(cases: list[SyntheticCase]) -> dict:
+def _model_metrics(cases: list[SyntheticCase], score=pipeline_a_model.score) -> dict:
     """Precision/recall/F1/Brier for the recoverability model, scored
     against a fixed ground-truth label. Already-paid cases are excluded --
     they exist to test suppression behavior, not model accuracy.
@@ -20,22 +19,12 @@ def _model_metrics(cases: list[SyntheticCase]) -> dict:
     for case in cases:
         if case.already_paid:
             continue
-        features = build_pipeline_a_features(
-            failure_code=case.failure_code,
-            failure_source=case.failure_source,
-            payment_method="upi",
-            amount=case.amount,
-            num_prior_attempts=0,
-            customer_prior_success_count=0,
-            failed_at=BATCH_REFERENCE_TIME,
-            now=BATCH_REFERENCE_TIME,
-        )
-        score = pipeline_a_model.score(features).score
+        value = score(case_features(case)).score
         truth = ground_truth_recoverable(case)
-        scores.append(score)
+        scores.append(value)
         y_true.append(truth)
-        y_pred.append(score >= 0.5)
-        briers.append((score - (1.0 if truth else 0.0)) ** 2)
+        y_pred.append(value >= 0.5)
+        briers.append((value - (1.0 if truth else 0.0)) ** 2)
 
     tp = sum(1 for t, p in zip(y_true, y_pred) if t and p)
     fp = sum(1 for t, p in zip(y_true, y_pred) if not t and p)
@@ -61,7 +50,6 @@ def _model_metrics(cases: list[SyntheticCase]) -> dict:
             )
 
     return {
-        "model_version": pipeline_a_model.MODEL_VERSION,
         "evaluated_cases": len(y_true),
         "precision": round(precision, 4),
         "recall": round(recall, 4),
@@ -71,7 +59,9 @@ def _model_metrics(cases: list[SyntheticCase]) -> dict:
     }
 
 
-def _policy_metrics(cases: list[SyntheticCase], policy_name: str, settings: Settings) -> dict:
+def policy_metrics(
+    cases: list[SyntheticCase], policy_name: str, settings: Settings, score=pipeline_a_model.score
+) -> dict:
     policy_fn = POLICIES[policy_name]
     total = len(cases)
     recovered_count = 0
@@ -84,7 +74,7 @@ def _policy_metrics(cases: list[SyntheticCase], policy_name: str, settings: Sett
     violation_counts: dict[str, int] = {}
 
     for case in cases:
-        decision: PolicyDecision = policy_fn(case, settings=settings)
+        decision: PolicyDecision = policy_fn(case, settings=settings, score=score)
         outcome = simulate_outcome(case, decision)
 
         if decision.contacted:
@@ -128,7 +118,7 @@ def build_report(cases: list[SyntheticCase], *, seed: int, settings: Settings) -
     for case in cases:
         category_distribution[case.category.value] = category_distribution.get(case.category.value, 0) + 1
 
-    baselines = [_policy_metrics(cases, name, settings) for name in POLICIES]
+    baselines = [policy_metrics(cases, name, settings) for name in POLICIES]
     hybrid = next(b for b in baselines if b["policy"] == "revenant_hybrid")
     contact_all = next(b for b in baselines if b["policy"] == "contact_all")
 
@@ -142,7 +132,14 @@ def build_report(cases: list[SyntheticCase], *, seed: int, settings: Settings) -
         "opt_out_cases": sum(1 for c in cases if c.opt_out),
         "dispute_cases": sum(1 for c in cases if c.dispute_flag),
         "high_value_cases": sum(1 for c in cases if c.amount > settings.approval_threshold_paise),
-        "model_metrics": {"PAYMENT_FAILURE": _model_metrics(cases)},
+        "model_metrics": {
+            "PAYMENT_FAILURE": {
+                "model_version": (pipeline_a_model.MODEL or {}).get("version", pipeline_a_model.HAND_SET_VERSION),
+                "trained_on": (pipeline_a_model.MODEL or {}).get("trained_on"),
+                **_model_metrics(cases),
+                "hand_set_brier_score": _model_metrics(cases, pipeline_a_model.score_by_hand)["brier_score"],
+            }
+        },
         "baselines": baselines,
         "headline": {
             "revenant_net_recovered": hybrid["net_recovered_amount"],

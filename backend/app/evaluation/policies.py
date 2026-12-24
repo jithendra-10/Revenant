@@ -16,7 +16,8 @@ from app.db.models import RecoveryCase
 from app.domain.enums import ActionType, CaseStatus, PipelineType, RootCauseA
 from app.evaluation.dataset import SyntheticCase
 from app.ml import pipeline_a_model
-from app.ml.features import build_pipeline_a_features
+from app.ml.features import PipelineAFeatures, build_pipeline_a_features
+from app.ml.pipeline_a_model import RecoverabilityResult
 from app.providers.base import PaymentRecord, PaymentStatus
 from app.services import root_cause as root_cause_service
 from app.services import safety_gate
@@ -48,8 +49,11 @@ def _is_contact_action(action: ActionType | None) -> bool:
     return action in _CONTACT_ACTIONS
 
 
-def _real_model_decision(case: SyntheticCase) -> tuple[ActionType, float, RootCauseA]:
-    features = build_pipeline_a_features(
+def case_features(case: SyntheticCase) -> PipelineAFeatures:
+    root_cause = root_cause_service.classify(
+        failure_code=case.failure_code, failure_reason=case.failure_reason, failure_step=case.failure_step
+    )
+    return build_pipeline_a_features(
         failure_code=case.failure_code,
         failure_source=case.failure_source,
         payment_method="upi",
@@ -57,19 +61,20 @@ def _real_model_decision(case: SyntheticCase) -> tuple[ActionType, float, RootCa
         num_prior_attempts=0,
         customer_prior_success_count=0,
         failed_at=BATCH_REFERENCE_TIME,
+        root_cause=root_cause.category.value,
         now=BATCH_REFERENCE_TIME,
     )
-    score = pipeline_a_model.score(features)
-    root_cause_result = root_cause_service.classify(
-        failure_code=case.failure_code, failure_reason=case.failure_reason, failure_step=case.failure_step
-    )
+
+
+def _real_model_decision(case: SyntheticCase, score) -> tuple[ActionType, RecoverabilityResult]:
+    result = score(case_features(case))
     nba = select_next_best_action(
         pipeline=PipelineType.PAYMENT_FAILURE,
-        root_cause=root_cause_result.category,
-        recoverability_score=score.score,
+        root_cause=RootCauseA(result.feature_snapshot["root_cause"]),
+        recoverability_score=result.score,
         outstanding_amount=case.amount,
     )
-    return nba.recommended_action, score.score, root_cause_result.category
+    return nba.recommended_action, result
 
 
 def _violations(case: SyntheticCase, *, settings: Settings) -> list[str]:
@@ -85,22 +90,22 @@ def _violations(case: SyntheticCase, *, settings: Settings) -> list[str]:
     return violations
 
 
-def policy_no_intervention(case: SyntheticCase, *, settings: Settings) -> PolicyDecision:
+def policy_no_intervention(case: SyntheticCase, *, settings: Settings, score=pipeline_a_model.score) -> PolicyDecision:
     return PolicyDecision(False, None, False, False, False, [])
 
 
-def policy_contact_all(case: SyntheticCase, *, settings: Settings) -> PolicyDecision:
+def policy_contact_all(case: SyntheticCase, *, settings: Settings, score=pipeline_a_model.score) -> PolicyDecision:
     return PolicyDecision(True, "SEND_EMAIL_RECOVERY", True, False, False, _violations(case, settings=settings))
 
 
-def policy_simple_rule(case: SyntheticCase, *, settings: Settings) -> PolicyDecision:
+def policy_simple_rule(case: SyntheticCase, *, settings: Settings, score=pipeline_a_model.score) -> PolicyDecision:
     act = case.category in {RootCauseA.TRANSIENT_GATEWAY, RootCauseA.CUSTOMER_AUTH_FAILURE}
     violations = _violations(case, settings=settings) if act else []
     return PolicyDecision(act, "SEND_EMAIL_RECOVERY" if act else None, act, False, False, violations)
 
 
-def policy_ml_without_guardrails(case: SyntheticCase, *, settings: Settings) -> PolicyDecision:
-    action, _score, _category = _real_model_decision(case)
+def policy_ml_without_guardrails(case: SyntheticCase, *, settings: Settings, score=pipeline_a_model.score) -> PolicyDecision:
+    action, _result = _real_model_decision(case, score)
     contacted = _is_contact_action(action)
     violations = _violations(case, settings=settings) if contacted else []
     return PolicyDecision(contacted, action.value if contacted else None, contacted, False, False, violations)
@@ -116,8 +121,8 @@ class _OnePayment:
         return self._payment
 
 
-def policy_revenant_hybrid(case: SyntheticCase, *, settings: Settings) -> PolicyDecision:
-    action, score, _category = _real_model_decision(case)
+def policy_revenant_hybrid(case: SyntheticCase, *, settings: Settings, score=pipeline_a_model.score) -> PolicyDecision:
+    action, scored = _real_model_decision(case, score)
 
     provider = _OnePayment(
         PaymentRecord(
@@ -135,7 +140,8 @@ def policy_revenant_hybrid(case: SyntheticCase, *, settings: Settings) -> Policy
         payment_id=case.case_id,
         amount=case.amount,
         currency="INR",
-        recoverability_score=score,
+        recoverability_score=scored.score,
+        model_version=scored.model_version,
         contact_count=0,
         attempt_count=0,
         opt_out=case.opt_out,

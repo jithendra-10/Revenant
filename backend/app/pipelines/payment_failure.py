@@ -97,7 +97,11 @@ def run_diagnosis(db: Session, case: RecoveryCase) -> RecoveryCase:
         db.flush()
         return case
 
+    root_cause_result = root_cause_service.classify(
+        failure_code=case.failure_code, failure_reason=case.failure_reason, failure_step=case.failure_step
+    )
     features = build_pipeline_a_features(
+        root_cause=root_cause_result.category.value,
         failure_code=case.failure_code,
         failure_source=case.failure_source,
         payment_method=case.payment_method,
@@ -112,9 +116,6 @@ def run_diagnosis(db: Session, case: RecoveryCase) -> RecoveryCase:
     case.confidence = recoverability.score
     case.model_version = recoverability.model_version
 
-    root_cause_result = root_cause_service.classify(
-        failure_code=case.failure_code, failure_reason=case.failure_reason, failure_step=case.failure_step
-    )
     case.failure_category = root_cause_result.category.value
 
     record_audit(

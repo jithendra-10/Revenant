@@ -28,10 +28,12 @@ class PipelineAFeatures:
     time_since_failure_minutes: float
     hour_of_day: int
     day_of_week: int
+    root_cause: str | None = None
     missing_features: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict:
         return {
+            "root_cause": self.root_cause,
             "failure_code": self.failure_code,
             "failure_source": self.failure_source,
             "payment_method": self.payment_method,
@@ -55,6 +57,7 @@ def build_pipeline_a_features(
     num_prior_attempts: int,
     customer_prior_success_count: int,
     failed_at: datetime | None,
+    root_cause: str | None = None,
     now: datetime | None = None,
 ) -> PipelineAFeatures:
     missing: list[str] = []
@@ -83,6 +86,7 @@ def build_pipeline_a_features(
         time_since_failure_minutes=minutes_elapsed,
         hour_of_day=now.hour,
         day_of_week=now.weekday(),
+        root_cause=root_cause,
         missing_features=missing,
     )
 

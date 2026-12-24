@@ -10,19 +10,30 @@ Updated after every change. Newest entry first. The plan is in [PLAN.md](PLAN.md
 | 2. Support any payment provider | Merged, CI passing; test on real sandboxes left |
 | 3. Make it safe with money | Merged, CI passing |
 | 4. Fraud risk check | Merged, CI passing |
-| 5. Finance-grade controls | Code finished, in review |
-| 6. Recovery model | Not started |
+| 5. Finance-grade controls | Merged, CI passing |
+| 6. Recovery model | Code finished, in review |
 | 7. Prove it | Not started |
 
-**Tests:** 365 pass, 0 fail (2026-12-23, in CI; 361 of them also on PostgreSQL)
+**Tests:** 381 pass, 0 fail (2026-12-24, on SQLite on the development machine). The last CI run was Phase 5, with 365.
 
-**Next:** merge Phase 5, then Phase 6 (recovery model).
+**Next:** let CI run Phase 6 and merge it, then Phase 7 (prove it).
 
 **Waiting on the project owner:**
 - Revoke the exposed LLM key and put a new one in `.env` and `backend/.env`.
 - Create Stripe and PayPal test accounts, to try the adapters on the real sandboxes.
 
 ## Log
+
+### 2026-12-24
+Phase 6, recovery model:
+- **Trained model** for failed payments: a logistic regression on the failure reason and the size of the amount. It replaces the hand-set weights, because it predicts better on unseen data and recovers no less money. Both rules were fixed before the test data was used.
+- **Separate data** for training, tuning and testing, 50,000 synthetic cases in all.
+- **Its own minimum score.** The new scores are lower because they are closer to the real chance. With the old minimum of 0.40, Revenant would have stopped helping customers with too little money or an expired card, and recovered 6% less. The minimum is now 0.25 for this model. Checkouts and subscriptions keep 0.40.
+- **Synthetic is written on it:** in the model's version name, which is shown on every case and receipt, in the console and in the docs.
+- The app needs no new package. The model is a small file of weights, and scikit-learn is only needed to train it again.
+- What did not improve: the money recovered. A plain average per failure reason also predicts just as well.
+
+Checks: 16 more tests, and the Analytics and Settings screens in a browser.
 
 ### 2026-12-23
 Phase 5, finance-grade controls:
@@ -35,7 +46,7 @@ Phase 5, finance-grade controls:
 - **Demo.** One click per role, without passwords. These accounts stop working when demo mode is off.
 - Migration `0006` adds the accounts, encrypts existing customer data and seals the existing audit log. One new package, `cryptography`: run `pip install -r requirements.txt` again.
 
-Checks: 59 more tests, including every route with every role and a migration of old data. The sign-in, a refused approval, an approval, and an audit entry edited directly in the database were checked in a browser. The fraud simulation gives the same numbers as before. CI passed the backend on SQLite and PostgreSQL. The first frontend check failed: the project has no React type definitions, and the development machine found some outside the project. Fixed in `App.tsx`.
+Checks: 59 more tests, including every route with every role and a migration of old data. The sign-in, a refused approval, an approval, and an audit entry edited directly in the database were checked in a browser. The fraud simulation gives the same numbers as before. CI passed the backend on SQLite and PostgreSQL. The first frontend check failed: the project has no React type definitions, and the development machine found some outside the project. Fixed in `App.tsx`; CI then passed and it was merged.
 
 Phase 4, fraud risk check:
 - **Rules** look at recent payment attempts by the same customer or with the same card: many failures, many cards, many customers on one card, one amount failing for many strangers, an unusual amount, and cards the bank reports as stolen.

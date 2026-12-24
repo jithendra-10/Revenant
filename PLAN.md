@@ -19,7 +19,7 @@ What a payments project should cover, and where this one does.
 | Fraud detection | Rules in the safety gate; a trained model as offline benchmark | Phase 4 |
 | Human approval | Working, by a separate approver role | Phases 1 and 5 |
 | Login, roles, audit and data protection | Four roles, a sealed audit log, encrypted customer data | Phase 5 |
-| Machine learning | Hand-set weights | Phases 4 and 6 |
+| Machine learning | Recovery score trained on synthetic data; fraud models as offline benchmark | Phases 4 and 6 |
 | Monitoring, load testing, deployment | Missing | Phase 7 |
 
 ## Phase 1: Make it work and make it honest
@@ -90,9 +90,9 @@ Fraud detection supports recovery; it is not a second product. The question it a
 **Done when:** an unauthorised user cannot approve anything, and editing an old audit row is detected.
 
 ## Phase 6: Recovery model
-- [ ] Train a model and compare it with the current hand-set weights
-- [ ] Use separate training and test data, and report calibration
-- [ ] Label all synthetic results as synthetic
+- [x] Train a model and compare it with the current hand-set weights
+- [x] Use separate training and test data, and report calibration
+- [x] Label all synthetic results as synthetic
 
 **Done when:** the model beats the rules on unseen data, or the report says it does not and the rules stay.
 
