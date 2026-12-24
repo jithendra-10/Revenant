@@ -24,7 +24,7 @@ What a payments project should cover, and where this one does.
 
 ## Phase 1: Make it work and make it honest
 - [x] Remove the hardcoded LLM key from the code and README
-- [ ] Revoke the exposed key (project owner, at the provider)
+- [x] Revoke the exposed key (project owner, at the provider)
 - [x] Replace untrue README claims
 - [x] Create database tables with a real Alembic migration
 - [x] Use one frontend port everywhere, allowed by CORS

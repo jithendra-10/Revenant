@@ -6,26 +6,27 @@ Updated after every change. Newest entry first. The plan is in [PLAN.md](PLAN.md
 
 | Phase | Status |
 |---|---|
-| 1. Make it work and make it honest | Code finished and CI passing; key revocation left |
+| 1. Make it work and make it honest | Merged, CI passing |
 | 2. Support any payment provider | Merged, CI passing; test on real sandboxes left |
 | 3. Make it safe with money | Merged, CI passing |
 | 4. Fraud risk check | Merged, CI passing |
 | 5. Finance-grade controls | Merged, CI passing |
 | 6. Recovery model | Merged, CI passing |
-| 7. Prove it | Code done. Live link and video left |
+| 7. Prove it | Merged, CI passing. Live link and video left |
 
 **Tests:** 397 pass, 0 fail (2026-12-24, in CI; 393 of them also on PostgreSQL)
 
 **Next:** put the demo online and record the video (project owner).
 
 **Waiting on the project owner:**
-- Revoke the exposed LLM key and put a new one in `.env` and `backend/.env`.
 - Put the demo online and record the video. Both are described in [DEMO.md](DEMO.md).
 - Create Stripe and PayPal test accounts, to try the adapters on the real sandboxes.
 
 ## Log
 
 ### 2026-12-24
+The project owner deleted the exposed LLM key at the provider. It is also gone from both `.env` files. Old commits still show it, but it no longer works. Without a key, the AI-written text is skipped.
+
 Phase 7, prove it:
 - **Request ids** link the answer, the log lines and the audit entries of one request. Logs can be JSON.
 - **Monitoring screen** and a Prometheus endpoint: failed and waiting work, webhook times, errors and the speed of each route. No new package.

@@ -231,7 +231,6 @@ Checked in a browser, from a clean copy with a new SQLite database:
 
 | # | Severity | Issue | Phase |
 |---|---|---|---|
-| 1 | Critical | An LLM key is in git history and must be revoked | 1 |
 | 30 | Medium | `DATA_KEY` cannot be replaced: after a leak, old data would have to be re-encrypted by hand | None planned |
 | 31 | Medium | Original webhooks are kept for ever, encrypted. There is no deletion period and no way to erase one customer | None planned |
 | 32 | Medium | No second factor, single sign-on or limit per IP address | None planned |
@@ -250,6 +249,7 @@ Checked in a browser, from a clean copy with a new SQLite database:
 ## Fixed
 | Date | Issue |
 |---|---|
+| 2026-12-24 | An LLM key was in git history (#1). The project owner deleted it at the provider, so the copy in old commits is useless |
 | 2026-12-24 | Under load, webhooks were answered after many seconds, late enough for a provider to send them again |
 | 2026-12-24 | In a demo, an admin could switch off a role for every other visitor |
 | 2026-12-24 | The recovery score ignored why the payment failed and was barely better than a coin flip |
