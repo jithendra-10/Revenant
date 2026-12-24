@@ -20,7 +20,7 @@ What a payments project should cover, and where this one does.
 | Human approval | Working, by a separate approver role | Phases 1 and 5 |
 | Login, roles, audit and data protection | Four roles, a sealed audit log, encrypted customer data | Phase 5 |
 | Machine learning | Recovery score trained on synthetic data; fraud models as offline benchmark | Phases 4 and 6 |
-| Monitoring, load testing, deployment | Logs, metrics, a dashboard and a load test; the demo container is not online yet | Phase 7 |
+| Monitoring, load testing, deployment | Logs, metrics, a dashboard and a load test; the demo container works in CI but is not online yet | Phase 7 |
 
 ## Phase 1: Make it work and make it honest
 - [x] Remove the hardcoded LLM key from the code and README

@@ -114,7 +114,7 @@ Checks run in [`safety_gate.py`](backend/app/services/safety_gate.py) before any
 - **One id per request.** It is in the answer, in every log line and in every audit entry the request causes. Logs are JSON outside demo mode.
 - **Monitoring** in the console shows failed and waiting work, how long webhooks take, errors, and the speed of each route. Prometheus can read the same at `/monitoring/prometheus` with a `METRICS_TOKEN`.
 - **Health checks:** `/health` says the process runs, `/health/ready` that the database answers too.
-- **Load test:** `python -m app.evaluation.load_test` sends signed webhooks at a fixed rate and then checks that none was lost or handled twice. On a laptop with SQLite, up to 20 webhooks per second were answered with 95% under half a second. Roughly 10 per second or a little less can be fully processed; the rest waits in the queue. CI repeats it on PostgreSQL. See the [report](REPORT.md#load-test).
+- **Load test:** `python -m app.evaluation.load_test` sends signed webhooks at a fixed rate and then checks that none was lost or handled twice. On a laptop with SQLite, up to 20 webhooks per second were answered with 95% under half a second. Roughly 10 per second or a little less can be fully processed; the rest waits in the queue. In CI on PostgreSQL, 40 per second were answered with 95% under 0.1 seconds, and one process kept up with 10 per second. See the [report](REPORT.md#load-test).
 
 ## Simulation result
 500 synthetic payment failures, seed 42:

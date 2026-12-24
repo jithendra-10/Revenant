@@ -130,17 +130,34 @@ The real server, a new database, and signed Razorpay webhooks sent at a fixed ra
 
 285 different webhooks became 285 cases. No action was done twice, no work failed, and the audit log of 4,535 entries was intact.
 
+**PostgreSQL 15, in CI** (GitHub runner, 2 CPU threads shared by the server, the database and the load, Python 3.11):
+
+| Processes | Sent per second | Answered per second | Answer p50 | p95 | p99 | Arrival to result p95 | Refused |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 5 | 5.1 | 10 ms | 45 ms | 164 ms | 0.11 s | 0 |
+| 1 | 10 | 10.1 | 10 ms | 27 ms | 48 ms | 0.07 s | 0 |
+| 1 | 20 | 20.0 | 36 ms | 56 ms | 172 ms | 1.2 s | 0 |
+| 1 | 40 | 39.8 | 50 ms | 81 ms | 97 ms | 11.7 s | 0 |
+| 3 | 5 | 5.1 | 12 ms | 25 ms | 52 ms | 0.06 s | 0 |
+| 3 | 10 | 10.1 | 16 ms | 27 ms | 58 ms | 0.07 s | 0 |
+| 3 | 20 | 19.6 | 176 ms | 260 ms | 283 ms | 3.8 s | 0 |
+| 3 | 40 | 38.4 | 242 ms | 323 ms | 365 ms | 16.5 s | 0 |
+
+In each run, 605 different webhooks became 605 cases. No action was done twice, no work failed, and the audit log was intact. Source: [CI run](https://github.com/jithendra-10/Revenant/actions/runs/51550763579).
+
 **What it shows**
-- **Roughly 10 webhooks per second, or a little less,** is what one process fully handles here. Above that, answers stay fast and the backlog waits in the database.
+- **PostgreSQL with one process** keeps up with 10 webhooks per second and begins to fall behind at 20.
+- **Three processes were not faster** on this machine. With 2 CPU threads they only compete with each other. The run does show that several processes together lose and double nothing.
+- **SQLite: roughly 10 webhooks per second, or a little less,** is what one process fully handles on the laptop. Above that, answers stay fast and the backlog waits in the database.
 - **Before the fix this phase made,** a run with 5 seconds per step at 20 per second gave a p95 of 19 seconds and only 3.3 answers per second. Every webhook was processed at once, up to 40 at a time, and they competed with the answers. SQLite also wrote to the disk several times per commit.
 - **Safety costs speed.** One webhook takes about 11 commits and 120 queries, because each step is saved before the next one starts.
 - **Pages:** with 285 cases and 5 people asking without a pause, the case list takes 0.44 s (p50) and the summary 0.12 s.
 
 **Limits**
-- The load comes from the same laptop and takes some of its CPU. Runs differ, so read the numbers as a size, not as exact values.
+- The load comes from the same machine and takes some of its CPU. Runs differ, so read the numbers as a size, not as exact values.
 - The simulated providers answer at once. Real ones need time for each call.
 - 8 seconds per step does not show what happens after hours.
-- The results on PostgreSQL come from CI and are not in yet.
+- The two tables come from different machines, so they do not compare SQLite with PostgreSQL.
 
 Run it from `backend/`: `python -m app.evaluation.load_test`. It takes about a minute and fails if anything is lost, doubled or refused.
 
@@ -179,7 +196,7 @@ The [CI runs](https://github.com/jithendra-10/Revenant/actions) show the tests a
 - There is no second factor, single sign-on or limit per IP address. Somebody who knows a username can keep that account locked with wrong passwords.
 
 ## Tests
-397 pass and 0 fail on SQLite, locally (Python 3.12, network blocked). CI has not run Phase 7 yet. For Phase 6, CI passed 381 tests on SQLite (Python 3.11) and 377 on PostgreSQL, all passing; the other 4 test the migrations. CI runs the migrations on PostgreSQL separately, but on an empty database: converting existing data in `0006` is tested on SQLite only.
+397 pass and 0 fail on SQLite, locally (Python 3.12, network blocked). CI passes the same 397 on SQLite (Python 3.11) and 393 of them on PostgreSQL. It also builds and starts the demo container; the other 4 test the migrations. CI runs the migrations on PostgreSQL separately, but on an empty database: converting existing data in `0006` is tested on SQLite only.
 
 One suite ([`test_every_provider.py`](backend/tests/providers/test_every_provider.py)) runs against all three providers. It sends signed webhooks in each provider's own format and covers forged and repeated events, all three pipelines, approval, missed webhooks and provider outages.
 

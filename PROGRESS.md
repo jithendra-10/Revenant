@@ -12,11 +12,11 @@ Updated after every change. Newest entry first. The plan is in [PLAN.md](PLAN.md
 | 4. Fraud risk check | Merged, CI passing |
 | 5. Finance-grade controls | Merged, CI passing |
 | 6. Recovery model | Merged, CI passing |
-| 7. Prove it | Code finished, in review. Live link and video left |
+| 7. Prove it | Code done. Live link and video left |
 
-**Tests:** 397 pass, 0 fail (2026-12-24, on SQLite on the development machine). The last CI run was Phase 6, with 381.
+**Tests:** 397 pass, 0 fail (2026-12-24, in CI; 393 of them also on PostgreSQL)
 
-**Next:** check the CI results of Phase 7 (tests, load test on PostgreSQL, demo container) and add them to the report.
+**Next:** put the demo online and record the video (project owner).
 
 **Waiting on the project owner:**
 - Revoke the exposed LLM key and put a new one in `.env` and `backend/.env`.
@@ -34,7 +34,7 @@ Phase 7, prove it:
 - **Demo container.** The backend can serve the console, so one address is enough. CI builds and starts it.
 - **For a public demo:** a demo account that a visitor switched off works again at the next sign-in, and the size of a simulation run is limited.
 
-Checks: 16 more tests, the load test on SQLite, and the console served by the backend in a browser.
+Checks: 16 more tests, the load test on SQLite, and the console served by the backend in a browser. In CI: all tests on both databases, the load test on PostgreSQL with one and three processes (605 webhooks, 605 cases each), and the demo container.
 
 Phase 6, recovery model:
 - **Trained model** for failed payments: a logistic regression on the failure reason and the size of the amount. It replaces the hand-set weights, because it predicts better on unseen data and recovers no less money. Both rules were fixed before the test data was used.
