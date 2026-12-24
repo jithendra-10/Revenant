@@ -176,7 +176,8 @@ def evaluate(
         return SafetyGateResult(allowed=False, block_reason=BlockReason.CASE_EXPIRED, checks=checks)
     checks["case_age_hours"] = round(case_age_hours, 2)
 
-    if case.recoverability_score is not None and case.recoverability_score < settings.confidence_abstain_threshold:
+    lowest_score = settings.lowest_score_to_act(case.model_version)
+    if case.recoverability_score is not None and case.recoverability_score < lowest_score:
         return SafetyGateResult(
             allowed=False, block_reason=BlockReason.CONFIDENCE_BELOW_THRESHOLD, checks=checks
         )

@@ -298,6 +298,7 @@ export interface PolicySettings {
   quiet_hours_end: string;
   default_link_expiry_hours: number;
   confidence_abstain_threshold: number;
+  trained_abstain_threshold: number;
   confidence_auto_threshold: number;
   max_case_attempts: number;
   case_max_age_hours: number;
@@ -319,6 +320,8 @@ export interface EvaluationMetrics {
     recall: number;
     f1: number;
     brier_score: number;
+    hand_set_brier_score: number;
+    trained_on: { data_type: string; seed: number; cases: number } | null;
     calibration: Array<{ bucket: string; cases: number; predicted: number; actual: number }>;
   };
   strategies: Array<{

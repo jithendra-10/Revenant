@@ -12,7 +12,8 @@ interface SettingsScreenProps {
 export const SettingsScreen: React.FC<SettingsScreenProps> = ({ settings, user }) => {
   const rows: Array<[string, string, string]> = [
     ['Human approval above', formatINR(settings.approval_threshold_inr), 'APPROVAL_THRESHOLD_INR'],
-    ['Lowest recovery score to act on', formatPercent(settings.confidence_abstain_threshold, 0), 'CONFIDENCE_ABSTAIN_THRESHOLD'],
+    ['Lowest score to act on: failed payments', formatPercent(settings.trained_abstain_threshold, 0), 'TRAINED_ABSTAIN_THRESHOLD'],
+    ['Lowest score to act on: checkouts, subscriptions', formatPercent(settings.confidence_abstain_threshold, 0), 'CONFIDENCE_ABSTAIN_THRESHOLD'],
     ['Score shown as high confidence', formatPercent(settings.confidence_auto_threshold, 0), 'CONFIDENCE_AUTO_THRESHOLD'],
     ['Contacts per case', String(settings.max_contacts_per_case), 'MAX_CONTACTS_PER_CASE'],
     ['Attempts per case', String(settings.max_case_attempts), 'MAX_CASE_ATTEMPTS'],

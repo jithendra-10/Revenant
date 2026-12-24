@@ -28,7 +28,7 @@ provider webhook or scan
    -> daily comparison with the provider
 ```
 
-- **Scoring** uses logistic formulas with hand-set weights. It is not a trained model yet.
+- **Scoring.** Failed payments are scored by a trained logistic regression, checkouts and subscriptions by formulas with hand-set weights. The training data is **synthetic**, so the model has not been shown to work on real customers.
 - **The LLM** only writes the explanation, email draft and voice script. If it is missing or fails, recovery continues.
 - **Every state change** goes through a fixed state machine and is written to an audit log.
 - **A case is recovered** only after a confirmed payment, never because a link was sent.
@@ -107,7 +107,7 @@ Checks run in [`safety_gate.py`](backend/app/services/safety_gate.py) before any
 - No second active payment link, and the amount is not more than what is owed
 - Subscription exists and is not paid, cancelled or expired
 - At most 3 attempts, and the case is under 72 hours old
-- Recovery score is at least 0.40
+- Recovery score is at least 0.25 for failed payments and 0.40 for the rest, which use a different score
 - Amounts above ₹10,000, or in a currency with no set rate, need human approval
 
 ## Simulation result
@@ -119,6 +119,16 @@ Checks run in [`safety_gate.py`](backend/app/services/safety_gate.py) before any
 | **Revenant** | **56.4%** | **389** | **0** |
 
 These come from assumed recovery rates, not real customers. The full table and its limits are in the [report](REPORT.md#simulation-results).
+
+## Recovery model
+Trained on 17,000 synthetic cases and tested on 16,948 others:
+
+| | Brier score (lower is better) | Gap between predicted and real recovery |
+|---|---:|---:|
+| Hand-set weights | 0.241 | 6.0 points |
+| **Trained model** | **0.221** | **0.7 points** |
+
+It predicts better but recovers the same amount of money, because contacting a customer costs so little that both contact the same people. The [report](REPORT.md#recovery-model) explains this, and why it does not prove anything about real customers.
 
 ## Run it
 
@@ -214,8 +224,8 @@ backend/app/
   pipelines/    the three recovery flows
   services/     safety gate, fraud check, actions, ledger, reconciliation, accounts, LLM
   db/           tables, encrypted columns, audit chain
-  ml/           recovery scoring
-  evaluation/   recovery and fraud simulations, model benchmark
+  ml/           recovery scoring and the trained model
+  evaluation/   recovery and fraud simulations, model training and benchmark
   domain/       statuses, state machine, currencies
 frontend/src/   operator console
 ```

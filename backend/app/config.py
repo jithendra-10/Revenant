@@ -63,6 +63,9 @@ class Settings(BaseSettings):
     default_timezone: str = "Asia/Kolkata"
     default_link_expiry_hours: int = 24
     confidence_abstain_threshold: float = 0.40
+    # The same limit for scores of the trained model, which are lower because
+    # they are closer to the real chance. Chosen by evaluation/recovery_training.py.
+    trained_abstain_threshold: float = 0.25
     confidence_auto_threshold: float = 0.75
     max_case_attempts: int = 3
     case_max_age_hours: int = 72
@@ -75,6 +78,10 @@ class Settings(BaseSettings):
     reconciliation_window_days: int = 30
 
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+
+    def lowest_score_to_act(self, model_version: str | None) -> float:
+        trained = (model_version or "").endswith("_synthetic")
+        return self.trained_abstain_threshold if trained else self.confidence_abstain_threshold
 
     @property
     def approval_threshold_paise(self) -> int:

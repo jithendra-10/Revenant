@@ -35,13 +35,13 @@ def _mask_phone(phone: str | None) -> str | None:
     return "*" * (len(phone) - 4) + phone[-4:]
 
 
-def confidence_label(score: float | None, settings: Settings) -> str:
+def confidence_label(score: float | None, settings: Settings, model_version: str | None = None) -> str:
     """Bucket the raw recoverability score into HIGH/MEDIUM/LOW for the UI."""
     if score is None:
         return "UNKNOWN"
     if score >= settings.confidence_auto_threshold:
         return "HIGH"
-    if score >= settings.confidence_abstain_threshold:
+    if score >= settings.lowest_score_to_act(model_version):
         return "MEDIUM"
     return "LOW"
 
@@ -86,7 +86,7 @@ def case_to_dict(case: RecoveryCase, *, receipt_id: str | None = None, settings:
             "subscription_id": case.subscription_id,
         },
         "recoverability": case.recoverability_score,
-        "confidence": confidence_label(case.recoverability_score, settings),
+        "confidence": confidence_label(case.recoverability_score, settings, case.model_version),
         "failure_category": case.failure_category,
         "failure_reason": case.failure_reason,
         "recommended_action": case.recommended_action,
