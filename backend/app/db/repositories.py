@@ -28,6 +28,7 @@ from app.domain.enums import (
 )
 from app.domain.state_machine import assert_valid_transition
 from app.providers.base import PaymentEvent
+from app.monitoring import request_id
 from app.redact import redact_all
 
 
@@ -51,7 +52,7 @@ def record_audit(
         after_state=after_state,
         event_metadata=redact_all(metadata),  # free text; it can never be removed later
         result=result,
-        correlation_id=correlation_id,
+        correlation_id=correlation_id or request_id.get(),  # none in the background worker
     )
     db.add(entry)
     db.flush()

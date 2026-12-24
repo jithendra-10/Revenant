@@ -6,14 +6,16 @@ sent. If that fails, or this process stops, the worker finds it in the queue.
 """
 import json
 import logging
+import threading
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.db.repositories import record_audit
 from app.db.session import SessionLocal, get_db
 from app.domain.enums import AuditEventType
-from app.ingestion.events import describe, process_event, receive_event
+from app.ingestion.events import describe, has_due_events, process_next_events, receive_event
 from app.providers.base import MalformedEventError
 from app.providers.registry import get_provider
 
@@ -26,9 +28,23 @@ async def _raw_body(request: Request) -> bytes:
     return await request.body()
 
 
-def _process_in_background(stored_id: str) -> None:
-    with SessionLocal() as db:
-        process_event(db, stored_id)
+_workers = threading.BoundedSemaphore(get_settings().webhooks_at_once)
+
+
+def _process_in_background() -> None:
+    """Works through the queue, oldest first. If enough others already do, the
+    new event is left to them. It was saved before this, so they either see it
+    in the queue or, after they let go, in the last look below."""
+    waiting = True
+    while waiting and _workers.acquire(blocking=False):
+        try:
+            with SessionLocal() as db:
+                while process_next_events(db, limit=get_settings().webhooks_at_once):
+                    pass
+        finally:
+            _workers.release()
+        with SessionLocal() as db:
+            waiting = has_due_events(db)
 
 
 # Not async: checking a PayPal signature waits on the network, which must not
@@ -64,5 +80,5 @@ def receive_webhook(
         return {"error": {"code": "MALFORMED_EVENT", "message": "The event is missing required fields"}}
 
     stored, is_new = receive_event(db, event, payload=payload)
-    background.add_task(_process_in_background, stored.id)
+    background.add_task(_process_in_background)
     return {"data": describe(stored, is_new=is_new)}

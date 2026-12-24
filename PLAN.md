@@ -20,7 +20,7 @@ What a payments project should cover, and where this one does.
 | Human approval | Working, by a separate approver role | Phases 1 and 5 |
 | Login, roles, audit and data protection | Four roles, a sealed audit log, encrypted customer data | Phase 5 |
 | Machine learning | Recovery score trained on synthetic data; fraud models as offline benchmark | Phases 4 and 6 |
-| Monitoring, load testing, deployment | Missing | Phase 7 |
+| Monitoring, load testing, deployment | Logs, metrics, a dashboard and a load test; the demo container works in CI but is not online yet | Phase 7 |
 
 ## Phase 1: Make it work and make it honest
 - [x] Remove the hardcoded LLM key from the code and README
@@ -97,9 +97,9 @@ Fraud detection supports recovery; it is not a second product. The question it a
 **Done when:** the model beats the rules on unseen data, or the report says it does not and the rules stay.
 
 ## Phase 7: Prove it
-- [ ] Structured logs, metrics and a dashboard
-- [ ] Load test with published throughput and latency
-- [ ] Live demo link and a short demo video
+- [x] Structured logs, metrics and a dashboard
+- [x] Load test with published throughput and latency
+- [ ] Live demo link and a short demo video (container, Render setup and video script are ready in [DEMO.md](DEMO.md))
 
 **Done when:** a stranger can open the demo and check every resume number in this repo.
 

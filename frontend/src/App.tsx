@@ -35,6 +35,7 @@ import { BooksPanel } from './components/screens/BooksPanel';
 import { AnalyticsScreen } from './components/screens/AnalyticsScreen';
 import { DecisionReceiptScreen } from './components/screens/DecisionReceiptScreen';
 import { AuditLogScreen } from './components/screens/AuditLogScreen';
+import { MonitoringScreen } from './components/screens/MonitoringScreen';
 import { PipelinesScreen } from './components/screens/PipelinesScreen';
 import { SettingsScreen } from './components/screens/SettingsScreen';
 import { SignInScreen } from './components/screens/SignInScreen';
@@ -387,6 +388,7 @@ const Console: React.FC<{ user: SignedInUser; onSessionEnd: () => void }> = ({ u
           {data && currentTab === 'PIPELINES' && (
             <PipelinesScreen pipelines={data.pipelines} demoMode={data.settings.demo_mode} onTriggerDemo={triggerDemo} />
           )}
+          {data && currentTab === 'MONITORING' && <MonitoringScreen />}
           {data && currentTab === 'SETTINGS' && <SettingsScreen settings={data.settings} user={user} />}
         </main>
       </div>

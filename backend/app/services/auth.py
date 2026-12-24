@@ -161,6 +161,8 @@ def log_in_to_demo(db: Session, role: Role) -> tuple[User, str]:
         user = User(username=username, role=role.value, demo=True)
         db.add(user)
         db.flush()
+    # Visitors share these accounts, and one of them may have been the admin.
+    user.role, user.is_active = role.value, True
     return user, _signed_in(db, user)
 
 

@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Activity,
   LayoutDashboard,
   ListOrdered,
   ShieldAlert,
@@ -81,6 +82,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id: 'PIPELINES' as NavigationTab,
       label: 'Pipelines',
       icon: GitFork,
+      badge: null,
+    },
+    {
+      id: 'MONITORING' as NavigationTab,
+      label: 'Monitoring',
+      icon: Activity,
       badge: null,
     },
   ];

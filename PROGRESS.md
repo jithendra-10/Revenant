@@ -12,19 +12,30 @@ Updated after every change. Newest entry first. The plan is in [PLAN.md](PLAN.md
 | 4. Fraud risk check | Merged, CI passing |
 | 5. Finance-grade controls | Merged, CI passing |
 | 6. Recovery model | Merged, CI passing |
-| 7. Prove it | Not started |
+| 7. Prove it | Code done. Live link and video left |
 
-**Tests:** 381 pass, 0 fail (2026-12-24, in CI; 377 of them also on PostgreSQL)
+**Tests:** 397 pass, 0 fail (2026-12-24, in CI; 393 of them also on PostgreSQL)
 
-**Next:** Phase 7 (prove it).
+**Next:** put the demo online and record the video (project owner).
 
 **Waiting on the project owner:**
 - Revoke the exposed LLM key and put a new one in `.env` and `backend/.env`.
+- Put the demo online and record the video. Both are described in [DEMO.md](DEMO.md).
 - Create Stripe and PayPal test accounts, to try the adapters on the real sandboxes.
 
 ## Log
 
 ### 2026-12-24
+Phase 7, prove it:
+- **Request ids** link the answer, the log lines and the audit entries of one request. Logs can be JSON.
+- **Monitoring screen** and a Prometheus endpoint: failed and waiting work, webhook times, errors and the speed of each route. No new package.
+- **Load test** with one command. It counts waiting time, sends some webhooks twice, and checks at the end that nothing was lost or doubled.
+- **It found a real problem.** On SQLite, 20 webhooks per second were answered after up to 28 seconds, because every webhook was processed at once and slowed down the answers. Now a few workers go through the queue. At up to 20 per second, 95% of the answers take under half a second, and the rest of the work waits safely in the database.
+- **Demo container.** The backend can serve the console, so one address is enough. CI builds and starts it.
+- **For a public demo:** a demo account that a visitor switched off works again at the next sign-in, and the size of a simulation run is limited.
+
+Checks: 16 more tests, the load test on SQLite, and the console served by the backend in a browser. In CI: all tests on both databases, the load test on PostgreSQL with one and three processes (605 webhooks, 605 cases each), and the demo container.
+
 Phase 6, recovery model:
 - **Trained model** for failed payments: a logistic regression on the failure reason and the size of the amount. It replaces the hand-set weights, because it predicts better on unseen data and recovers no less money. Both rules were fixed before the test data was used.
 - **Separate data** for training, tuning and testing, 50,000 synthetic cases in all.

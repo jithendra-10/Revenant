@@ -1,6 +1,6 @@
 """Batch evaluation API (spec section 13.4 / FR-17)."""
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.security import may_operate
@@ -14,7 +14,7 @@ router = APIRouter(prefix="/evaluation", tags=["evaluation"])
 
 class RunEvaluationRequest(BaseModel):
     seed: int = 42
-    batch_size: int = 500
+    batch_size: int = Field(500, ge=1, le=5000)  # it runs while the caller waits
 
 
 @router.post("/run", dependencies=[Depends(may_operate)])

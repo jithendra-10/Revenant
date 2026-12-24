@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
@@ -15,6 +16,7 @@ from app.api.security import current_user
 from app.config import get_settings
 from app.domain.state_machine import IllegalTransitionError
 from app.ingestion import webhook_router
+from app.monitoring import RequestMonitor, configure_logging
 from app.providers.base import ProviderError
 from app.providers.registry import UnknownProviderError
 from app.redact import install_log_redaction
@@ -22,6 +24,7 @@ from app.services.maintenance import BackgroundWorker
 
 settings = get_settings()
 install_log_redaction()
+configure_logging(as_json=settings.logs_json)
 
 
 @asynccontextmanager
@@ -44,6 +47,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(RequestMonitor)  # added last, so it is around everything else
 
 
 @app.exception_handler(IllegalTransitionError)
@@ -94,5 +98,9 @@ for router in (
     metrics.router,
     evaluation.router,
     users.router,
+    health.signed_in_router,
 ):
     app.include_router(router, dependencies=[Depends(current_user)])
+
+if settings.console_dir:  # last, because it answers every path that is left
+    app.mount("/", StaticFiles(directory=settings.console_dir, html=True), name="console")
