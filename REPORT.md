@@ -134,16 +134,16 @@ The real server, a new database, and signed Razorpay webhooks sent at a fixed ra
 
 | Processes | Sent per second | Answered per second | Answer p50 | p95 | p99 | Arrival to result p95 | Refused |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | 5 | 5.1 | 10 ms | 45 ms | 164 ms | 0.11 s | 0 |
-| 1 | 10 | 10.1 | 10 ms | 27 ms | 48 ms | 0.07 s | 0 |
-| 1 | 20 | 20.0 | 36 ms | 56 ms | 172 ms | 1.2 s | 0 |
-| 1 | 40 | 39.8 | 50 ms | 81 ms | 97 ms | 11.7 s | 0 |
-| 3 | 5 | 5.1 | 12 ms | 25 ms | 52 ms | 0.06 s | 0 |
-| 3 | 10 | 10.1 | 16 ms | 27 ms | 58 ms | 0.07 s | 0 |
-| 3 | 20 | 19.6 | 176 ms | 260 ms | 283 ms | 3.8 s | 0 |
-| 3 | 40 | 38.4 | 242 ms | 323 ms | 365 ms | 16.5 s | 0 |
+| 1 | 5 | 5.1 | 12 ms | 15 ms | 21 ms | 0.05 s | 0 |
+| 1 | 10 | 10.1 | 17 ms | 21 ms | 26 ms | 0.06 s | 0 |
+| 1 | 20 | 19.9 | 58 ms | 96 ms | 110 ms | 5.7 s | 0 |
+| 1 | 40 | 39.8 | 84 ms | 140 ms | 173 ms | 19.4 s | 0 |
+| 3 | 5 | 5.1 | 11 ms | 15 ms | 39 ms | 0.07 s | 0 |
+| 3 | 10 | 10.1 | 17 ms | 54 ms | 74 ms | 0.12 s | 0 |
+| 3 | 20 | 19.7 | 110 ms | 195 ms | 233 ms | 3.8 s | 0 |
+| 3 | 40 | 38.7 | 251 ms | 366 ms | 410 ms | 16.4 s | 0 |
 
-In each run, 605 different webhooks became 605 cases. No action was done twice, no work failed, and the audit log was intact. Source: [CI run](https://github.com/jithendra-10/Revenant/actions/runs/51550763579).
+In each run, 605 different webhooks became 605 cases. No action was done twice, no work failed, and the audit log was intact. Source: [CI run](https://github.com/jithendra-10/Revenant/actions/runs/51627744091).
 
 **What it shows**
 - **PostgreSQL with one process** keeps up with 10 webhooks per second and begins to fall behind at 20.
@@ -157,6 +157,7 @@ In each run, 605 different webhooks became 605 cases. No action was done twice, 
 - The load comes from the same machine and takes some of its CPU. Runs differ, so read the numbers as a size, not as exact values.
 - The simulated providers answer at once. Real ones need time for each call.
 - 8 seconds per step does not show what happens after hours.
+- CI machines differ too. In three runs with one process at 40 per second, the p95 of the answers was between 67 and 140 ms.
 - The two tables come from different machines, so they do not compare SQLite with PostgreSQL.
 
 Run it from `backend/`: `python -m app.evaluation.load_test`. It takes about a minute and fails if anything is lost, doubled or refused.
