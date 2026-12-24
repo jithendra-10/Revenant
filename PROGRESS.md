@@ -12,19 +12,22 @@ Updated after every change. Newest entry first. The plan is in [PLAN.md](PLAN.md
 | 4. Fraud risk check | Merged, CI passing |
 | 5. Finance-grade controls | Merged, CI passing |
 | 6. Recovery model | Merged, CI passing |
-| 7. Prove it | Merged, CI passing. Live link and video left |
+| 7. Prove it | Merged, CI passing, demo online. Video left |
 
 **Tests:** 397 pass, 0 fail (2026-12-24, in CI; 393 of them also on PostgreSQL)
 
-**Next:** put the demo online and record the video (project owner).
+**Next:** record the video (project owner).
 
 **Waiting on the project owner:**
-- Put the demo online and record the video. Both are described in [DEMO.md](DEMO.md).
+- Record the video. The script is in [DEMO.md](DEMO.md).
+- Make the repository public before sharing it. It is private now, so others cannot check the numbers.
 - Create Stripe and PayPal test accounts, to try the adapters on the real sandboxes.
 
 ## Log
 
 ### 2026-12-24
+The demo is online at [revenant-demo.onrender.com](https://revenant-demo.onrender.com), on Render's free plan. Checked there: all four roles can sign in, a Razorpay and a Stripe failure each open a case, every screen loads without errors, and signed-out requests are refused.
+
 The project owner deleted the exposed LLM key at the provider. It is also gone from both `.env` files. Old commits still show it, but it no longer works. Without a key, the AI-written text is skipped.
 
 Phase 7, prove it:

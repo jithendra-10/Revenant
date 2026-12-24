@@ -1,6 +1,6 @@
 # Revenant: Demo
 
-How to put the demo online, and a script for a two-minute video.
+The demo is online at **[revenant-demo.onrender.com](https://revenant-demo.onrender.com)**. This page says how it is hosted and has a script for a two-minute video.
 
 ## Put it online
 One container serves the backend and the console. Payments are simulated, no keys are needed, and nothing is sent to anybody.
@@ -10,6 +10,8 @@ One container serves the backend and the console. Payments are simulated, no key
 2. Choose **New > Blueprint** and this repository. It reads [`render.yaml`](render.yaml).
 3. When it is running, open the address Render shows and try each role once.
 4. Put the address at the top of the README.
+
+A push to `main` updates it after CI passes, which also empties it.
 
 A free service sleeps after 15 minutes without visitors and then needs about a minute to wake up. Open it before an interview. It starts empty each time.
 
@@ -22,7 +24,9 @@ docker run -p 10000:10000 revenant-demo
 
 Then open http://localhost:10000. Behind HTTPS, also set `COOKIE_SECURE=true`.
 
-**Before sharing the link:** visitors share the same demo accounts and data, and there is no limit per visitor. Do not set real keys on it, or any visitor could make it send emails or use a paid AI service.
+Every role can use **Simulate event**, also the viewer, because it plays the part of the customer.
+
+**Keep in mind:** visitors share the same demo accounts and data, and there is no limit per visitor. Do not set real keys on it, or any visitor could make it send emails or use a paid AI service.
 
 ## Video script
 About two minutes. Record the console at 1280 × 720 or larger.

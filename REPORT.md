@@ -217,7 +217,7 @@ Checked in a browser, from a clean copy with a new SQLite database:
 - All ten screens in Phase 1; Phase 2 rechecked the overview, cases, case detail, approval and ledger
 - Phase 3: refund, lost and won dispute, balances, a planted mismatch, retrying a failed event, settings, and the background worker finishing abandoned work
 - Phase 4: a card-testing attack, its reasons and history, and the approval window for a medium risk
-- Phase 7: the Monitoring screen, and the console served by the backend itself
+- Phase 7: the Monitoring screen, and the console served by the backend itself. Also every screen of the live demo on Render, with no errors
 - Phase 6: the Analytics and Settings screens
 - Phase 5: sign-in and sign-out as operator, approver and admin, an approval refused and one given, the accounts list, and the audit check before and after a row was edited in the database
 

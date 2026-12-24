@@ -4,7 +4,9 @@ A payment recovery engine. It detects failed or abandoned payments, picks a reco
 
 **AI explains, rules decide, and people approve large amounts.**
 
-> **Status: demo in progress.** It works with Razorpay, Stripe and PayPal formats, but only against simulated servers so far, and is not ready for real payments. See the [plan](PLAN.md), [progress](PROGRESS.md), [report with known issues](REPORT.md) and [how to put the demo online](DEMO.md).
+**[Open the live demo](https://revenant-demo.onrender.com)** and choose a role; no account is needed. Payments are simulated. After a quiet time it needs about a minute to wake up, and it then starts empty.
+
+> **Status: demo in progress.** It works with Razorpay, Stripe and PayPal formats, but only against simulated servers so far, and is not ready for real payments. See the [plan](PLAN.md), [progress](PROGRESS.md), [report with known issues](REPORT.md) and [how the demo is hosted](DEMO.md).
 
 ## What it handles
 
