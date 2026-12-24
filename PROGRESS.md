@@ -20,13 +20,12 @@ Updated after every change. Newest entry first. The plan is in [PLAN.md](PLAN.md
 
 **Waiting on the project owner:**
 - Record the video. The script is in [DEMO.md](DEMO.md).
-- Make the repository public before sharing it. It is private now, so others cannot check the numbers.
 - Create Stripe and PayPal test accounts, to try the adapters on the real sandboxes.
 
 ## Log
 
 ### 2026-12-24
-The repository was started again from the state of 2026-12-23, without the earlier drafts. The commits of all seven phases are kept; their pull requests are not.
+The repository is public. It was started again from the state of 2026-12-23, without the earlier drafts. The commits of all seven phases are kept; their pull requests are not.
 
 Fixed a test that failed whenever it ran between 22:00 and 08:00 in India, because its setup used the real time of day.
 
