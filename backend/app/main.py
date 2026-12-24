@@ -1,27 +1,32 @@
 """FastAPI application entrypoint."""
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
 
-from app.api import approvals, audit, cases, decisions, demo, evaluation, health, ledger, metrics, work
+from app import crypto
+from app.api import approvals, audit, auth, cases, decisions, demo, evaluation, health, ledger, metrics, users, work
 from app.api import settings as settings_api
+from app.api.security import current_user
 from app.config import get_settings
 from app.domain.state_machine import IllegalTransitionError
 from app.ingestion import webhook_router
 from app.providers.base import ProviderError
 from app.providers.registry import UnknownProviderError
+from app.redact import install_log_redaction
 from app.services.maintenance import BackgroundWorker
 
 settings = get_settings()
+install_log_redaction()
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    crypto.master_key()  # stop here if it is missing, not at the first payment
     worker = BackgroundWorker() if settings.runs_worker_in_app else None
     if worker:
         worker.start()
@@ -73,15 +78,21 @@ def provider_error_handler(_: Request, exc: ProviderError) -> JSONResponse:
     )
 
 
-app.include_router(health.router)
-app.include_router(webhook_router.router)
-app.include_router(cases.router)
-app.include_router(decisions.router)
-app.include_router(ledger.router)
-app.include_router(work.router)
-app.include_router(audit.router)
-app.include_router(demo.router)
-app.include_router(approvals.router)
-app.include_router(settings_api.router)
-app.include_router(metrics.router)
-app.include_router(evaluation.router)
+# Open to anyone: providers sign their webhooks, and these check the user themselves.
+for open_router in (health.router, webhook_router.router, auth.router):
+    app.include_router(open_router)
+
+for router in (
+    cases.router,
+    decisions.router,
+    ledger.router,
+    work.router,
+    audit.router,
+    demo.router,
+    approvals.router,
+    settings_api.router,
+    metrics.router,
+    evaluation.router,
+    users.router,
+):
+    app.include_router(router, dependencies=[Depends(current_user)])

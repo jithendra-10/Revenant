@@ -16,6 +16,7 @@ from app.db.models import DecisionReceipt, RecoveryCase
 from app.db.repositories import record_audit, save_receipt
 from app.domain.enums import AuditEventType, ReceiptStatus
 from app.domain.money import format_money
+from app.redact import redact
 
 logger = logging.getLogger(__name__)
 
@@ -150,7 +151,7 @@ def generate_receipt(
             )
 
     receipt.status = ReceiptStatus.GENERATION_FAILED.value
-    receipt.failure_reason = str(last_error)[:500] if last_error else "UNKNOWN"
+    receipt.failure_reason = redact(str(last_error))[:500] if last_error else "UNKNOWN"
     save_receipt(db, receipt)
     record_audit(
         db,

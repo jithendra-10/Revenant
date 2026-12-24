@@ -17,6 +17,13 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg2://revenant:revenant@localhost:5432/revenant"
     redis_url: str = "redis://localhost:6379/0"
 
+    # Encrypts customer data and seals the audit log. Required outside demo mode.
+    # Losing it means losing that data; changing it makes old rows unreadable.
+    data_key: str = ""
+
+    session_hours: int = 8
+    cookie_secure: bool | None = None  # None means "not in demo mode"
+
     razorpay_key_id: str = ""
     razorpay_key_secret: str = ""
     razorpay_webhook_secret: str = ""
@@ -72,6 +79,10 @@ class Settings(BaseSettings):
     @property
     def approval_threshold_paise(self) -> int:
         return self.approval_threshold_inr * 100
+
+    @property
+    def uses_secure_cookie(self) -> bool:
+        return not self.demo_mode if self.cookie_secure is None else self.cookie_secure
 
     @property
     def runs_worker_in_app(self) -> bool:

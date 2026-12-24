@@ -5,6 +5,7 @@ from dataclasses import replace
 import pytest
 from sqlalchemy import select
 
+from app.crypto import email_key
 from app.db.models import ActionRecord, AuditLog, PaymentAttempt, RecoveryCase
 from app.ingestion.events import process_event, receive_event
 from app.providers.registry import get_provider, get_simulator
@@ -81,7 +82,7 @@ def test_third_card_needs_a_person_and_the_fifth_is_blocked(db_session, name):
     assert codes(cases[-1]) == {"MANY_CARDS"}
 
 
-def test_a_person_can_approve_medium_risk(client, db_session):
+def test_a_person_can_approve_medium_risk(client, approver, db_session):
     for i in range(3):
         case = fail(db_session, "stripe", email=EMAIL, card=f"card-{i}", at=i)
     assert (case.status, case.fraud_level) == ("APPROVAL_REQUIRED", "MEDIUM")
@@ -90,12 +91,12 @@ def test_a_person_can_approve_medium_risk(client, db_session):
     assert receipt["policy_checks"][-1]["status"] == "WARNING"
     assert "3 different cards" in receipt["policy_checks"][-1]["reason"]
 
-    client.post(f"/approvals/{case.id}/approve", json={"note": "I called the customer"})
+    approver.post(f"/approvals/{case.id}/approve", json={"note": "I called the customer"})
     db_session.expire_all()
     assert case.status == "PAYMENT_PENDING" and case.active_payment_link_id
 
 
-def test_nobody_can_approve_high_risk(client, db_session):
+def test_nobody_can_approve_high_risk(client, approver, db_session):
     for i in range(3):
         waiting = fail(db_session, "stripe", email=EMAIL, card=f"card-{i}", at=i)
     assert waiting.status == "APPROVAL_REQUIRED"
@@ -103,7 +104,7 @@ def test_nobody_can_approve_high_risk(client, db_session):
         fail(db_session, "stripe", email=EMAIL, card=f"card-{i}", at=i)
     db_session.expire_all()
     assert waiting.status == "ESCALATED"
-    assert client.post(f"/approvals/{waiting.id}/approve", json={}).status_code == 409
+    assert approver.post(f"/approvals/{waiting.id}/approve", json={}).status_code == 409
     assert client.post(f"/cases/{waiting.id}/execute").status_code == 409
 
 
@@ -199,7 +200,7 @@ def test_one_paid_payment_is_one_attempt(db_session):
     intent = get_simulator("stripe").payments[case.payment_id]
     deliver(db_session, "stripe", get_simulator("stripe")._event("payment_intent.succeeded", intent))
     captured = list(db_session.scalars(select(PaymentAttempt).where(PaymentAttempt.captured.is_(True))))
-    assert len(captured) == 1 and captured[0].email_key == EMAIL
+    assert len(captured) == 1 and captured[0].email_key == email_key(EMAIL)
 
 
 def test_no_card_or_upi_id_is_stored_readably(db_session):

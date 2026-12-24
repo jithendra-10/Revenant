@@ -17,8 +17,8 @@ What a payments project should cover, and where this one does.
 | Ledger and reconciliation | Double-entry ledger, checked daily against the providers | Phase 3 |
 | Refunds, disputes and chargebacks | Working in the demo | Phase 3 |
 | Fraud detection | Rules in the safety gate; a trained model as offline benchmark | Phase 4 |
-| Human approval | Working, without login | Phases 1 and 5 |
-| Login, roles, audit and data protection | Audit log only | Phase 5 |
+| Human approval | Working, by a separate approver role | Phases 1 and 5 |
+| Login, roles, audit and data protection | Four roles, a sealed audit log, encrypted customer data | Phase 5 |
 | Machine learning | Hand-set weights | Phases 4 and 6 |
 | Monitoring, load testing, deployment | Missing | Phase 7 |
 
@@ -81,11 +81,11 @@ Fraud detection supports recovery; it is not a second product. The question it a
 **Done when:** simulated card-testing attacks are blocked, normal customers still get through, and both rates are in REPORT.md.
 
 ## Phase 5: Finance-grade controls
-- [ ] Login and roles (viewer, operator, approver, admin)
-- [ ] Record the logged-in user as the actor, not a name sent by the client
+- [x] Login and roles (viewer, operator, approver, admin)
+- [x] Record the logged-in user as the actor, not a name sent by the client
 - [x] Turn demo endpoints off outside demo mode (done in Phase 2)
-- [ ] Hash-chain the audit log and add a command to verify it
-- [ ] Protect customer data at rest and in logs
+- [x] Hash-chain the audit log and add a command to verify it
+- [x] Protect customer data at rest and in logs
 
 **Done when:** an unauthorised user cannot approve anything, and editing an old audit row is detected.
 

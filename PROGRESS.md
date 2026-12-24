@@ -9,14 +9,14 @@ Updated after every change. Newest entry first. The plan is in [PLAN.md](PLAN.md
 | 1. Make it work and make it honest | Code finished and CI passing; key revocation left |
 | 2. Support any payment provider | Merged, CI passing; test on real sandboxes left |
 | 3. Make it safe with money | Merged, CI passing |
-| 4. Fraud risk check | Code finished, CI passing |
-| 5. Finance-grade controls | Not started |
+| 4. Fraud risk check | Merged, CI passing |
+| 5. Finance-grade controls | Code finished, in review |
 | 6. Recovery model | Not started |
 | 7. Prove it | Not started |
 
-**Tests:** 306 pass, 0 fail (2026-12-23, in CI; 303 of them also on PostgreSQL)
+**Tests:** 365 pass, 0 fail (2026-12-23, in CI; 361 of them also on PostgreSQL)
 
-**Next:** merge Phase 4, then Phase 5 (login, roles, audit and data protection).
+**Next:** merge Phase 5, then Phase 6 (recovery model).
 
 **Waiting on the project owner:**
 - Revoke the exposed LLM key and put a new one in `.env` and `backend/.env`.
@@ -25,6 +25,18 @@ Updated after every change. Newest entry first. The plan is in [PLAN.md](PLAN.md
 ## Log
 
 ### 2026-12-23
+Phase 5, finance-grade controls:
+- **Login and four roles.** Viewer, operator, approver and admin. Operators cannot approve, approvers cannot work on cases, and admins only manage accounts. Every route is closed unless it is listed as open.
+- **Real names in the audit log.** Approvals, rejections, stops, retries and rechecks are recorded under the signed-in user. A name sent by the client is ignored. Refused attempts, sign-ins and account changes are recorded too.
+- **Sealed audit log.** Every entry is numbered and carries a keyed hash of itself and the entry before it. `python -m app.manage verify-audit` and a button in the console find the first changed, removed or inserted entry.
+- **Customer data encrypted** in the database: emails, phone numbers and original webhooks. Lookups use a keyed hash. Outside demo mode the app does not start without `DATA_KEY`.
+- **Logs** no longer contain emails or phone numbers, also not in tracebacks and stored errors.
+- **Console.** Sign-in page, sign-out, buttons only for what your role may do, and an accounts section for admins.
+- **Demo.** One click per role, without passwords. These accounts stop working when demo mode is off.
+- Migration `0006` adds the accounts, encrypts existing customer data and seals the existing audit log. One new package, `cryptography`: run `pip install -r requirements.txt` again.
+
+Checks: 59 more tests, including every route with every role and a migration of old data. The sign-in, a refused approval, an approval, and an audit entry edited directly in the database were checked in a browser. The fraud simulation gives the same numbers as before. CI passed the backend on SQLite and PostgreSQL. The first frontend check failed: the project has no React type definitions, and the development machine found some outside the project. Fixed in `App.tsx`.
+
 Phase 4, fraud risk check:
 - **Rules** look at recent payment attempts by the same customer or with the same card: many failures, many cards, many customers on one card, one amount failing for many strangers, an unusual amount, and cards the bank reports as stolen.
 - **Safety gate.** Low risk continues. Medium risk waits for a person. High risk is blocked, and nobody can approve it.
@@ -36,7 +48,7 @@ Phase 4, fraud risk check:
 - **Model benchmark** on 283,726 real card payments. It does not decide anything live.
 - Links that must not be paid are now cancelled right after the event, also those of other cases. Before, they waited for the background worker.
 
-Checks: 32 more tests, the simulation with each provider, and the new screens in a browser. The recovery simulation gives the same numbers as before.
+Checks: 32 more tests, the simulation with each provider, and the new screens in a browser. The recovery simulation gives the same numbers as before. CI passed on SQLite and PostgreSQL, and it was merged.
 
 Phase 3, safe with money:
 - **Queues in the database.** A webhook is stored and answered at once, then processed. Work that fails is tried again with longer and longer pauses, up to 8 times. After that it is shown in the console, where a person can retry it.

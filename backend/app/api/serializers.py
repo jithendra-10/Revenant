@@ -158,6 +158,8 @@ _AUDIT_RESULTS = {
     AuditEventType.RECOVERY_PAUSED.value: "FLAGGED",
     AuditEventType.FRAUD_RISK_FOUND.value: "FLAGGED",
     AuditEventType.RECEIPT_GENERATION_FAILED.value: "FAILED",
+    AuditEventType.SIGN_IN_FAILED.value: "FAILED",
+    AuditEventType.ACCESS_DENIED.value: "BLOCKED",
 }
 
 
@@ -186,6 +188,15 @@ def _audit_details(entry: AuditLog) -> str:
         return f"Fraud risk {str(meta.get('level')).lower()}: {reasons}"
     if event == AuditEventType.EVENT_FAILED.value:
         return f"Event {meta.get('event_id')} could not be processed: {meta.get('reason')}"
+    if event == AuditEventType.MANUAL_REQUEST.value:
+        return f"Asked for: {meta.get('request')}"
+    if event == AuditEventType.ACCESS_DENIED.value:
+        return f"{meta.get('request')} is not allowed for the role {meta.get('role')}"
+    if event == AuditEventType.USER_CREATED.value:
+        return f"Account {meta.get('username')} with the role {meta.get('role')}"
+    if event == AuditEventType.USER_CHANGED.value:
+        changes = ", ".join(f"{k} {v}" for k, v in meta.items() if k != "username")
+        return f"Account {meta.get('username')}: {changes}"
     if entry.before_state and entry.after_state:
         text = f"{entry.before_state} -> {entry.after_state}"
         return f"{text} ({meta['reason']})" if meta.get("reason") else text
@@ -215,6 +226,7 @@ def _audit_details(entry: AuditLog) -> str:
 def audit_to_dict(entry: AuditLog) -> dict:
     return {
         "id": entry.id,
+        "seq": entry.seq,
         "timestamp": iso(entry.timestamp),
         "event_type": entry.event_type,
         "actor": entry.actor,

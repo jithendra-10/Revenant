@@ -61,6 +61,22 @@ In a simulation with Stripe and Razorpay, attacks that reuse one email or one ca
 
 It also compares models trained on 283,726 real card payments. They are a benchmark only and decide nothing live.
 
+## Security
+| Role | May |
+|---|---|
+| Viewer | See everything, change nothing |
+| Operator | Work on cases: run, stop, recheck, retry |
+| Approver | Approve or reject, and nothing else |
+| Admin | Manage accounts, and nothing else |
+
+- **Separate duties.** Nobody who works on a case can approve it, and an admin cannot approve either. The server checks this on every request and records refused attempts.
+- **The audit log names the signed-in user.** A name sent with a request is ignored.
+- **Changes to the audit log are found.** Each entry carries a keyed hash of its content and of the entry before it. `python -m app.manage verify-audit` or **Check for changes** in the console names the first entry that was changed or removed.
+- **Customer data is encrypted in the database** (AES-256-GCM): emails, phone numbers and the original webhooks. Customers are looked up by a keyed hash. Emails and phone numbers are removed from logs, stored errors and the audit log.
+- **Sign-in:** passwords stored with scrypt, 5 tries and then a 15-minute lock, sessions of 8 hours that end at once when an account changes.
+
+The limits are in the [report](REPORT.md#security).
+
 ## Payment providers
 
 | | Razorpay | Stripe | PayPal |
@@ -129,6 +145,13 @@ python -m uvicorn app.main:app --reload --port 8000
 
 API docs: http://localhost:8000/docs
 
+**Signing in:** in demo mode, choose a role on the sign-in page; no account is needed. Those demo accounts stop working when demo mode is off.
+
+**Outside demo mode**, do this first:
+1. Set `DATA_KEY`, before the first `alembic upgrade head`. Make one with `python -c "import secrets; print(secrets.token_urlsafe(32))"` and keep a copy: without it the encrypted data is lost. Start with a new database, because one made in demo mode uses the public demo key.
+2. Create the first admin: `python -m app.manage create-user NAME --role admin`. That admin adds the others under **Settings**.
+3. Use HTTPS. The session cookie is not sent without it, except on localhost.
+
 If your database was created before migrations were added, run `alembic stamp 0001` once, then `alembic upgrade head`.
 
 In demo mode the backend also does the background work. Otherwise run the Celery worker, which needs Redis, or set `WORKER_IN_APP=true`:
@@ -137,7 +160,7 @@ In demo mode the backend also does the background work. Otherwise run the Celery
 celery -A app.worker.celery_app worker -B
 ```
 
-**Frontend** (Node 22). It expects the backend at http://localhost:8000; set `VITE_API_BASE_URL` in `frontend/.env` to change that.
+**Frontend** (Node 22). It expects the backend at port 8000 on the same host name; set `VITE_API_BASE_URL` in `frontend/.env` to change that.
 
 ```bash
 cd frontend
@@ -161,6 +184,8 @@ The [CI workflow](.github/workflows/ci.yml) runs these on SQLite and PostgreSQL,
 | Route | Purpose |
 |---|---|
 | `POST /webhooks/{provider}` | Receive signed events from `razorpay`, `stripe` or `paypal` |
+| `POST /auth/login`, `/auth/logout`, `/auth/password` | Sign in and out, change your password |
+| `GET /users`, `POST /users`, `PATCH /users/{id}` | Accounts (admins only) |
 | `GET /cases`, `GET /cases/{id}` | List cases; view one with its decision, actions and history |
 | `POST /cases/{id}/execute`, `/stop`, `/recheck` | Act on a case |
 | `GET /approvals`, `POST /approvals/{id}/approve`, `/reject` | Human approval |
@@ -168,12 +193,12 @@ The [CI workflow](.github/workflows/ci.yml) runs these on SQLite and PostgreSQL,
 | `GET /ledger`, `/ledger/balances`, `/ledger/transactions` | Recovered payments, account balances and every transaction |
 | `GET /reconciliation`, `POST /reconciliation` | Last comparison with the providers; run one now |
 | `GET /queue`, `POST /queue/{kind}/{id}/retry` | Waiting and failed work; try it again |
-| `GET /audit` | Audit trail |
+| `GET /audit`, `/audit/verification` | Audit trail; check that nothing in it was changed |
 | `GET /metrics/summary`, `/metrics/pipelines` | Live totals |
 | `GET /metrics/evaluation`, `POST /evaluation/run` | Simulation results |
 | `POST /demo/...` | Simulate payments, orders, mandates, refunds, disputes and a card-testing attack (demo mode only) |
 
-There is no login yet, so do not expose the API publicly.
+Every route needs a sign-in, except `/health`, the signed webhooks, the sign-in itself and the API docs (`/docs`).
 
 ## Tech stack
 **Backend:** FastAPI, SQLAlchemy, PostgreSQL or SQLite, Redis, Celery
@@ -187,7 +212,8 @@ backend/app/
   providers/    Razorpay, Stripe and PayPal adapters, and their simulators
   ingestion/    webhooks and their queue
   pipelines/    the three recovery flows
-  services/     safety gate, fraud check, actions, ledger, reconciliation, LLM
+  services/     safety gate, fraud check, actions, ledger, reconciliation, accounts, LLM
+  db/           tables, encrypted columns, audit chain
   ml/           recovery scoring
   evaluation/   recovery and fraud simulations, model benchmark
   domain/       statuses, state machine, currencies

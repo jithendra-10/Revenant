@@ -196,8 +196,39 @@ export interface WorkItem {
   created_at: string;
 }
 
+export type Role = 'viewer' | 'operator' | 'approver' | 'admin';
+export type Permission = 'operate' | 'approve' | 'manage_users';
+
+export interface SignedInUser {
+  username: string;
+  role: Role;
+  permissions: Permission[];
+  demo: boolean;
+}
+
+export interface Session {
+  user: SignedInUser | null;
+  demo_mode: boolean;
+}
+
+export interface Account {
+  id: string;
+  username: string;
+  role: Role;
+  is_active: boolean;
+  demo: boolean;
+  created_at: string;
+}
+
+export interface AuditVerification {
+  intact: boolean;
+  checked: number;
+  problem: string | null;
+}
+
 export interface AuditEvent {
   id: string;
+  seq: number | null;
   timestamp: string;
   event_type: string;
   actor: string;

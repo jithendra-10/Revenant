@@ -7,6 +7,7 @@ interface BooksPanelProps {
   balances: CurrencyBalance[];
   reconciliation: ReconciliationRun | null;
   queue: WorkItem[];
+  canOperate: boolean;
   onReconcile: () => Promise<void>;
   onRetry: (item: WorkItem) => Promise<void>;
   onSelectCaseId: (caseId: string) => void;
@@ -21,6 +22,7 @@ export const BooksPanel: React.FC<BooksPanelProps> = ({
   balances,
   reconciliation,
   queue,
+  canOperate,
   onReconcile,
   onRetry,
   onSelectCaseId,
@@ -39,9 +41,11 @@ export const BooksPanel: React.FC<BooksPanelProps> = ({
       <section id="reconciliation-panel" className={PANEL}>
         <div className="flex items-center justify-between gap-3">
           <h2 className={HEADING}>Check with the providers</h2>
-          <button id="btn-reconcile" disabled={busy} onClick={() => act(onReconcile)} className={BUTTON}>
-            Check now
-          </button>
+          {canOperate && (
+            <button id="btn-reconcile" disabled={busy} onClick={() => act(onReconcile)} className={BUTTON}>
+              Check now
+            </button>
+          )}
         </div>
         {!reconciliation && <p className="text-slate-400">Not checked yet. It also runs by itself once a day.</p>}
         {reconciliation && (
@@ -119,7 +123,7 @@ export const BooksPanel: React.FC<BooksPanelProps> = ({
                     {item.next_attempt_at && ` · next try ${formatDateTime(item.next_attempt_at)}`}
                   </span>
                 </div>
-                {item.status === 'failed' && (
+                {canOperate && item.status === 'failed' && (
                   <button disabled={busy} onClick={() => act(() => onRetry(item))} className={BUTTON}>
                     Try again
                   </button>

@@ -12,6 +12,8 @@ interface CaseIntelligenceModalProps {
   /** The recovered payment, if there is one. */
   payment: LedgerEntry | null;
   demoMode: boolean;
+  canOperate: boolean;
+  canApprove: boolean;
   onClose: () => void;
   onExecute: (caseId: string) => Promise<void>;
   onReview: (caseId: string) => void;
@@ -46,6 +48,8 @@ export const CaseIntelligenceModal: React.FC<CaseIntelligenceModalProps> = ({
   detail,
   payment,
   demoMode,
+  canOperate,
+  canApprove,
   onClose,
   onExecute,
   onReview,
@@ -134,7 +138,7 @@ export const CaseIntelligenceModal: React.FC<CaseIntelligenceModalProps> = ({
         {detail && (
           <div className="px-5 py-3.5 bg-[#090D16] border-t border-slate-800 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
-              {!CLOSED_STATUSES.includes(detail.status) && (
+              {canOperate && !CLOSED_STATUSES.includes(detail.status) && (
                 <>
                   <button disabled={busy} onClick={() => act(onRecheck)} className={QUIET_BUTTON}>Recheck payment</button>
                   <button id="btn-stop-case" disabled={busy} onClick={() => act(onStop)} className={QUIET_BUTTON}>Stop recovery</button>
@@ -154,7 +158,10 @@ export const CaseIntelligenceModal: React.FC<CaseIntelligenceModalProps> = ({
             </div>
 
             <div className="flex items-center gap-2">
-              {detail.status === 'APPROVAL_REQUIRED' && (
+              {detail.status === 'APPROVAL_REQUIRED' && !canApprove && (
+                <span className="text-xs text-amber-300">Waiting for an approver</span>
+              )}
+              {detail.status === 'APPROVAL_REQUIRED' && canApprove && (
                 <button
                   id="btn-open-approval-modal"
                   onClick={() => onReview(caseId)}
@@ -164,7 +171,7 @@ export const CaseIntelligenceModal: React.FC<CaseIntelligenceModalProps> = ({
                   Review approval
                 </button>
               )}
-              {['ACTION_PROPOSED', 'ACTION_APPROVED'].includes(detail.status) && (
+              {canOperate && ['ACTION_PROPOSED', 'ACTION_APPROVED'].includes(detail.status) && (
                 <button
                   id="btn-execute-recovery"
                   disabled={busy}

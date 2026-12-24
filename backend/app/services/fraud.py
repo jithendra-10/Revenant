@@ -17,6 +17,7 @@ from statistics import median
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from app.crypto import email_key, lookup_key
 from app.db.models import PaymentAttempt, RecoveryCase, utcnow
 from app.db.repositories import record_audit, transition_case, withdraw_link
 from app.domain.enums import AuditEventType, CaseStatus, RiskLevel, RootCauseA
@@ -82,18 +83,20 @@ def _aware(value: datetime) -> datetime:
 
 
 def _email_key(email: str | None) -> str | None:
-    key = (email or "").strip().lower()
-    return None if not key or key in _NOT_AN_EMAIL else key
+    return None if (email or "").strip().lower() in _NOT_AN_EMAIL else email_key(email)
 
 
 def _phone_key(phone: str | None) -> str | None:
     digits = "".join(c for c in phone or "" if c.isdigit())
-    return digits if len(digits) >= 8 else None
+    return lookup_key("phone", digits) if len(digits) >= 8 else None
 
 
 def _instrument_key(provider: str, instrument: str | None) -> str | None:
-    """Only a hash is stored: enough to see that two attempts used one card."""
-    return hashlib.sha256(f"{provider}:{instrument}".encode()).hexdigest()[:32] if instrument else None
+    """Enough to see that two attempts used one card."""
+    if not instrument:
+        return None
+    # The inner hash is what was stored before 0006, so old rows could be converted.
+    return lookup_key("instrument", hashlib.sha256(f"{provider}:{instrument}".encode()).hexdigest()[:32])
 
 
 # --- history -------------------------------------------------------------------

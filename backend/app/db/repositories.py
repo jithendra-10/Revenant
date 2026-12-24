@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
+from app.db import audit_chain  # noqa: F401 -- seals the audit rows at every commit; do not remove
 from app.db.models import (
     ActionRecord,
     AuditLog,
@@ -27,6 +28,7 @@ from app.domain.enums import (
 )
 from app.domain.state_machine import assert_valid_transition
 from app.providers.base import PaymentEvent
+from app.redact import redact_all
 
 
 def record_audit(
@@ -47,7 +49,7 @@ def record_audit(
         actor=actor,
         before_state=before_state,
         after_state=after_state,
-        event_metadata=metadata,
+        event_metadata=redact_all(metadata),  # free text; it can never be removed later
         result=result,
         correlation_id=correlation_id,
     )

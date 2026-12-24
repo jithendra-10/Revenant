@@ -5,19 +5,16 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.crypto import email_key
 from app.db.models import CustomerContact
 from app.services.safety_gate import ContactHistory
-
-
-def _key(email: str) -> str:
-    return email.strip().lower()
 
 
 def recent_contacts(db: Session, email: str, now: datetime) -> ContactHistory:
     sent = list(
         db.scalars(
             select(CustomerContact.created_at)
-            .where(CustomerContact.customer_key == _key(email), CustomerContact.created_at > now - timedelta(hours=24))
+            .where(CustomerContact.customer_key == email_key(email), CustomerContact.created_at > now - timedelta(hours=24))
             .order_by(CustomerContact.created_at)
         )
     )
@@ -31,7 +28,7 @@ def find_reservation(db: Session, action_id: str) -> CustomerContact | None:
 def reserve_contact(db: Session, email: str, action_id: str, now: datetime) -> bool:
     """Commits. False if another worker is contacting this customer right now;
     the caller must then check the limits again."""
-    key = _key(email)
+    key = email_key(email)
     last = db.scalar(select(func.max(CustomerContact.number)).where(CustomerContact.customer_key == key)) or 0
     db.add(CustomerContact(customer_key=key, number=last + 1, action_id=action_id, created_at=now))
     try:

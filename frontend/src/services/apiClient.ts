@@ -3,7 +3,9 @@
  * the UI can show it; there is no sample data to fall back to.
  */
 import {
+  Account,
   AuditEvent,
+  AuditVerification,
   CaseDetail,
   CurrencyBalance,
   DemoScenario,
@@ -15,11 +17,15 @@ import {
   ProviderName,
   ReconciliationRun,
   RecoveryCase,
+  Role,
+  Session,
+  SignedInUser,
   WorkItem,
 } from '../types';
 
 const metaEnv = (import.meta as any).env || {};
-export const API_BASE_URL: string = (metaEnv.VITE_API_BASE_URL || 'http://localhost:8000').replace(/\/$/, '');
+// The same host as this page, because the browser keeps the session cookie to one site.
+export const API_BASE_URL: string = (metaEnv.VITE_API_BASE_URL || `http://${window.location.hostname}:8000`).replace(/\/$/, '');
 
 export class ApiError extends Error {
   /** `status` is null when the backend could not be reached at all. */
@@ -28,12 +34,12 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, body?: unknown): Promise<T> {
+async function request<T>(path: string, body?: unknown, method = 'POST'): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${API_BASE_URL}${path}`, body === undefined
-      ? undefined
-      : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      ? { credentials: 'include' }
+      : { method, credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   } catch {
     throw new ApiError(`Cannot reach the backend at ${API_BASE_URL}.`, null);
   }
@@ -57,6 +63,20 @@ export const demoMoney = (provider: ProviderName, scenario: DemoScenario) =>
 export const minorUnits = (amount: number) => Math.round(amount * 100);
 
 export const apiClient = {
+  getSession: () => request<Session>('/auth/session'),
+  signIn: (username: string, password: string) => request<SignedInUser>('/auth/login', { username, password }),
+  signOut: () => request<null>('/auth/logout', {}),
+  changePassword: (current_password: string, new_password: string) =>
+    request<null>('/auth/password', { current_password, new_password }),
+  /** Demo only: any role, without a password. */
+  signInToDemo: (role: Role) => request<SignedInUser>('/demo/login', { role }),
+
+  getAccounts: () => request<Account[]>('/users'),
+  createAccount: (username: string, role: Role, password: string) => request<Account>('/users', { username, role, password }),
+  changeAccount: (accountId: string, change: { role?: Role; is_active?: boolean; password?: string }) =>
+    request<Account>(`/users/${id(accountId)}`, change, 'PATCH'),
+  verifyAudit: () => request<AuditVerification>('/audit/verification'),
+
   getCases: () => request<RecoveryCase[]>('/cases'),
   getCase: (caseId: string) => request<CaseDetail>(`/cases/${id(caseId)}`),
   getLedger: () => request<LedgerEntry[]>('/ledger'),

@@ -6,6 +6,7 @@ import { ShieldCheck } from 'lucide-react';
 interface ApprovalCenterScreenProps {
   cases: RecoveryCase[];
   approvalThreshold: number;
+  canApprove: boolean;
   onReview: (caseId: string) => void;
   onSelectCase: (caseId: string) => void;
 }
@@ -13,6 +14,7 @@ interface ApprovalCenterScreenProps {
 export const ApprovalCenterScreen: React.FC<ApprovalCenterScreenProps> = ({
   cases,
   approvalThreshold,
+  canApprove,
   onReview,
   onSelectCase,
 }) => {
@@ -23,7 +25,7 @@ export const ApprovalCenterScreen: React.FC<ApprovalCenterScreenProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-4 pb-3 border-b border-slate-800/80">
         <div>
           <h1 className="text-xl font-bold text-white tracking-tight">Approvals</h1>
-          <p className="text-xs text-slate-400 mt-0.5">Actions above {formatINR(approvalThreshold)}, or with a medium fraud risk, wait here for a person.</p>
+          <p className="text-xs text-slate-400 mt-0.5">Actions above {formatINR(approvalThreshold)}, or with a medium fraud risk, wait here for {canApprove ? 'you or another approver' : 'an approver. Your role cannot approve'}.</p>
         </div>
         <div className="px-3 py-1.5 rounded-md bg-[#090D16] border border-slate-800 font-mono text-xs text-slate-400">
           Pending value:{' '}
@@ -61,15 +63,17 @@ export const ApprovalCenterScreen: React.FC<ApprovalCenterScreenProps> = ({
                   <td className="py-2.5 px-3 text-slate-200">{formatPercent(c.recoverability, 0)}</td>
                   <td className="py-2.5 px-3 text-slate-400">{formatRelativeTime(c.updated_at)}</td>
                   <td className="py-2.5 px-3 text-right">
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onReview(c.id);
-                      }}
-                      className="px-3 py-1 rounded bg-amber-600 hover:bg-amber-500 text-white font-semibold"
-                    >
-                      Review
-                    </button>
+                    {canApprove && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onReview(c.id);
+                        }}
+                        className="px-3 py-1 rounded bg-amber-600 hover:bg-amber-500 text-white font-semibold"
+                      >
+                        Review
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}
