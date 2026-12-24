@@ -1,5 +1,4 @@
 """Cases API (spec section 26)."""
-import uuid
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
@@ -20,6 +19,7 @@ from app.db.repositories import (
 )
 from app.db.session import get_db
 from app.domain.enums import AuditEventType, BlockReason, CaseStatus, PipelineType
+from app.monitoring import request_id
 from app.pipelines import base as pipeline_base
 from app.pipelines import checkout_abandonment, mandate_failure, payment_failure
 from app.services import actions, recheck
@@ -33,8 +33,8 @@ class ReasonRequest(BaseModel):
     reason: str | None = None
 
 
-def _request_id() -> str:
-    return uuid.uuid4().hex[:12]
+def _request_id() -> str | None:
+    return request_id.get()
 
 
 def _commit_and_run(db: Session, case_id: str) -> None:

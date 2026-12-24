@@ -97,6 +97,18 @@ def process_due_events(db: Session, *, now: datetime | None = None) -> int:
     return sum(process_event(db, stored_id, now=now) for stored_id in ids)
 
 
+def process_next_events(db: Session, *, limit: int) -> int:
+    """How many of the oldest due events were found. Others may take some of them first."""
+    ids = work_queue.due_ids(db, EventStore, EventStore.received_at, limit=limit)
+    for stored_id in ids:
+        process_event(db, stored_id)
+    return len(ids)
+
+
+def has_due_events(db: Session) -> bool:
+    return bool(work_queue.due_ids(db, EventStore, EventStore.received_at, limit=1))
+
+
 def _dispatch(db: Session, event: PaymentEvent) -> str | None:
     from app.pipelines import mandate_failure, payment_failure
     from app.services import fraud, outcome

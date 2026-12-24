@@ -1,0 +1,18 @@
+# The live demo on Render: New > Blueprint, then choose this repository.
+# A free service sleeps after 15 minutes without visitors and needs about a
+# minute to wake up. The demo starts empty each time.
+services:
+  - type: web
+    name: revenant-demo
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health/ready
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: PORT
+        value: 10000
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: DATA_KEY
+        generateValue: true

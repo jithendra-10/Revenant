@@ -76,6 +76,17 @@ class Settings(BaseSettings):
     # mode"; false turns the thread off even there.
     worker_in_app: bool | None = None
     reconciliation_window_days: int = 30
+    # Webhooks processed at the same time in each API process. More would only
+    # slow down the answers; the rest waits in the database.
+    # None means 4, or 1 with SQLite, which has only one writer at a time.
+    webhook_workers: int | None = None
+
+    # JSON log lines for log tools. None means "not in demo mode".
+    log_json: bool | None = None
+    # Lets a Prometheus server read /monitoring/prometheus. Empty closes it.
+    metrics_token: str = ""
+    # A built console to serve on the same address as the API, for one container.
+    console_dir: str = ""
 
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
@@ -86,6 +97,14 @@ class Settings(BaseSettings):
     @property
     def approval_threshold_paise(self) -> int:
         return self.approval_threshold_inr * 100
+
+    @property
+    def webhooks_at_once(self) -> int:
+        return self.webhook_workers or (1 if self.database_url.startswith("sqlite") else 4)
+
+    @property
+    def logs_json(self) -> bool:
+        return not self.demo_mode if self.log_json is None else self.log_json
 
     @property
     def uses_secure_cookie(self) -> bool:

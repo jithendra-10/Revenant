@@ -36,6 +36,7 @@ const TITLES: Record<NavigationTab, string> = {
   RECEIPTS: 'Decisions',
   AUDIT: 'Audit log',
   PIPELINES: 'Pipelines',
+  MONITORING: 'Monitoring',
   SETTINGS: 'Settings',
 };
 

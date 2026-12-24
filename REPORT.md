@@ -3,7 +3,7 @@
 What was checked, what was found and what the numbers are. Last updated 2026-12-24.
 
 ## Summary
-The backend design is sound: fixed rules decide, the LLM only explains, and people approve large amounts. The same recovery flow now works for Razorpay, Stripe and PayPal, and all tests pass. Crashes and repeated events no longer lose or double an action, and refunds and disputes are booked. Common card-testing attacks are blocked, though careful attackers still get through. Approving needs the right role, and changes to the audit log are found. The recovery score now comes from a trained model that predicts better than the old formula, on synthetic data. It is still a demo: payments are simulated.
+The backend design is sound: fixed rules decide, the LLM only explains, and people approve large amounts. The same recovery flow now works for Razorpay, Stripe and PayPal, and all tests pass. Crashes and repeated events no longer lose or double an action, and refunds and disputes are booked. Common card-testing attacks are blocked, though careful attackers still get through. Approving needs the right role, and changes to the audit log are found. The recovery score now comes from a trained model that predicts better than the old formula, on synthetic data. A load test shows that no webhook is lost when more arrive than can be processed. It is still a demo: payments are simulated.
 
 ## Simulation results
 Synthetic data, Pipeline A only, 500 cases, seed 42.
@@ -117,12 +117,53 @@ Total cost is the fraud let through plus €5 for each payment a person reviews.
 
 Run it from `backend/`: `pip install -r requirements-ml.txt`, download [creditcard.arff](https://www.openml.org/data/v1/download/1673544/creditcard.arff) (151 MB), then `python -m app.evaluation.fraud_benchmark creditcard.arff`. Source: Dal Pozzolo et al., *Calibrating Probability with Undersampling for Unbalanced Classification*, IEEE CIDM 2015.
 
+## Load test
+The real server, a new database, and signed Razorpay webhooks sent at a fixed rate for 8 seconds per step. The time counts from the moment a webhook was due, so waiting is included. One in 20 is sent twice.
+
+**SQLite, one process, laptop** (Windows, 12 CPU threads, Python 3.12):
+
+| Sent per second | Answered per second | Answer p50 | p95 | p99 | Arrival to result p95 | Refused |
+|---:|---:|---:|---:|---:|---:|---:|
+| 5 | 5.1 | 30 ms | 40 ms | 41 ms | 0.06 s | 0 |
+| 10 | 10.1 | 50 ms | 468 ms | 1.4 s | 3.1 s | 0 |
+| 20 | 20.0 | 44 ms | 231 ms | 668 ms | 14.9 s | 0 |
+
+285 different webhooks became 285 cases. No action was done twice, no work failed, and the audit log of 4,535 entries was intact.
+
+**What it shows**
+- **Roughly 10 webhooks per second, or a little less,** is what one process fully handles here. Above that, answers stay fast and the backlog waits in the database.
+- **Before the fix this phase made,** a run with 5 seconds per step at 20 per second gave a p95 of 19 seconds and only 3.3 answers per second. Every webhook was processed at once, up to 40 at a time, and they competed with the answers. SQLite also wrote to the disk several times per commit.
+- **Safety costs speed.** One webhook takes about 11 commits and 120 queries, because each step is saved before the next one starts.
+- **Pages:** with 285 cases and 5 people asking without a pause, the case list takes 0.44 s (p50) and the summary 0.12 s.
+
+**Limits**
+- The load comes from the same laptop and takes some of its CPU. Runs differ, so read the numbers as a size, not as exact values.
+- The simulated providers answer at once. Real ones need time for each call.
+- 8 seconds per step does not show what happens after hours.
+- The results on PostgreSQL come from CI and are not in yet.
+
+Run it from `backend/`: `python -m app.evaluation.load_test`. It takes about a minute and fails if anything is lost, doubled or refused.
+
+## Check the numbers yourself
+From `backend/`, after installing the requirements. None of these needs a key.
+
+| Number | Command |
+|---|---|
+| 397 tests | `python -m pytest` |
+| Recovery rate 56.4%, 389 contacts, 0 violations | The command under [Simulation results](#simulation-results), or **Analytics** in the console |
+| 96.5% of normal customers not affected by the fraud check | `python -m app.evaluation.fraud_simulation stripe` |
+| Load test | `python -m app.evaluation.load_test` |
+| Recovery model: Brier score 0.221 against 0.241 | `python -m app.evaluation.recovery_training` (needs `requirements-ml.txt`) |
+| Fraud model benchmark | See [below the table](#would-a-trained-model-do-better) (needs a 151 MB download) |
+
+The [CI runs](https://github.com/jithendra-10/Revenant/actions) show the tests and the load test without installing anything.
+
 ## Security
 **Goal of Phase 5:** an unauthorised user cannot approve anything, and editing an old audit row is detected.
 
 | Goal | How it is tested | Result |
 |---|---|---|
-| Nothing is open by accident | Every route is called without a sign-in | 401, except 5 listed routes |
+| Nothing is open by accident | Every route is called without a sign-in | 401, except 7 listed routes |
 | Each role does only its own work | Every restricted route is called with every role | 403 unless the role allows it |
 | Only an approver approves | The other three roles try, on both approval routes | Refused, case unchanged, attempt recorded |
 | A changed audit log is found | Edit, delete, renumber or insert rows directly in the database; put in a new hash without the key | First bad entry named |
@@ -138,7 +179,7 @@ Run it from `backend/`: `pip install -r requirements-ml.txt`, download [creditca
 - There is no second factor, single sign-on or limit per IP address. Somebody who knows a username can keep that account locked with wrong passwords.
 
 ## Tests
-381 pass and 0 fail on SQLite, locally (Python 3.12, network blocked) and in CI (Python 3.11). CI also runs 377 of them on PostgreSQL, all passing; the other 4 test the migrations. CI runs the migrations on PostgreSQL separately, but on an empty database: converting existing data in `0006` is tested on SQLite only.
+397 pass and 0 fail on SQLite, locally (Python 3.12, network blocked). CI has not run Phase 7 yet. For Phase 6, CI passed 381 tests on SQLite (Python 3.11) and 377 on PostgreSQL, all passing; the other 4 test the migrations. CI runs the migrations on PostgreSQL separately, but on an empty database: converting existing data in `0006` is tested on SQLite only.
 
 One suite ([`test_every_provider.py`](backend/tests/providers/test_every_provider.py)) runs against all three providers. It sends signed webhooks in each provider's own format and covers forged and repeated events, all three pipelines, approval, missed webhooks and provider outages.
 
@@ -159,6 +200,7 @@ Checked in a browser, from a clean copy with a new SQLite database:
 - All ten screens in Phase 1; Phase 2 rechecked the overview, cases, case detail, approval and ledger
 - Phase 3: refund, lost and won dispute, balances, a planted mismatch, retrying a failed event, settings, and the background worker finishing abandoned work
 - Phase 4: a card-testing attack, its reasons and history, and the approval window for a medium risk
+- Phase 7: the Monitoring screen, and the console served by the backend itself
 - Phase 6: the Analytics and Settings screens
 - Phase 5: sign-in and sign-out as operator, approver and admin, an approval refused and one given, the accounts list, and the audit check before and after a row was edited in the database
 
@@ -177,11 +219,13 @@ Checked in a browser, from a clean copy with a new SQLite database:
 | 31 | Medium | Original webhooks are kept for ever, encrypted. There is no deletion period and no way to erase one customer | None planned |
 | 32 | Medium | No second factor, single sign-on or limit per IP address | None planned |
 | 33 | Medium | The recovery model is trained on synthetic data only. Real outcomes are stored, but nothing trains on them yet | None planned; needs real customers |
-| 25 | Medium | Reconciliation reports differences, but correcting them means sending the event again from the provider's dashboard | 7 |
+| 25 | Medium | Reconciliation reports differences, but correcting them means sending the event again from the provider's dashboard | None planned |
 | 28 | Medium | Slow attacks, and attacks with a new card and email each time, are not detected | None planned; needs IP or device data |
 | 29 | Low | With PayPal, one card used by many customers is not detected | None planned |
 | 26 | Low | Reconciliation knows only our own cases. It does not read bank payouts or provider fees | None planned |
 | 27 | Low | PayPal does not say how much of a partly refunded payment was refunded, so those payments cannot be fully checked | None planned |
+| 34 | Medium | The public demo has no limit per visitor, and visitors share accounts and data. A restart empties it | None planned |
+| 35 | Low | Request numbers on the Monitoring screen are for one process and start again with it | None planned |
 | 24 | Low | Rupee rates are fixed settings, not live rates | None planned |
 | 18 | Low | The UI has no React type definitions, so the type check misses some mistakes | 7 |
 | 19 | Low | `frontend/bun.lock` is out of date; the project uses npm | 7 |
@@ -189,6 +233,8 @@ Checked in a browser, from a clean copy with a new SQLite database:
 ## Fixed
 | Date | Issue |
 |---|---|
+| 2026-12-24 | Under load, webhooks were answered after many seconds, late enough for a provider to send them again |
+| 2026-12-24 | In a demo, an admin could switch off a role for every other visitor |
 | 2026-12-24 | The recovery score ignored why the payment failed and was barely better than a coin flip |
 | 2026-12-23 | No login: anyone who could reach the API could approve cases (#3) |
 | 2026-12-23 | The audit log recorded whatever name the client sent |

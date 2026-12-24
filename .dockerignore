@@ -1,0 +1,11 @@
+.git
+**/.env
+**/.env.*
+**/.venv
+**/node_modules
+**/__pycache__
+**/*.db
+**/*.db-*
+frontend/dist
+screenshots
+*.md

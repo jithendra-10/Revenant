@@ -4,7 +4,7 @@ A payment recovery engine. It detects failed or abandoned payments, picks a reco
 
 **AI explains, rules decide, and people approve large amounts.**
 
-> **Status: demo in progress.** It works with Razorpay, Stripe and PayPal formats, but only against simulated servers so far, and is not ready for real payments. See the [plan](PLAN.md), [progress](PROGRESS.md), and [report with known issues](REPORT.md).
+> **Status: demo in progress.** It works with Razorpay, Stripe and PayPal formats, but only against simulated servers so far, and is not ready for real payments. See the [plan](PLAN.md), [progress](PROGRESS.md), [report with known issues](REPORT.md) and [how to put the demo online](DEMO.md).
 
 ## What it handles
 
@@ -110,6 +110,12 @@ Checks run in [`safety_gate.py`](backend/app/services/safety_gate.py) before any
 - Recovery score is at least 0.25 for failed payments and 0.40 for the rest, which use a different score
 - Amounts above ₹10,000, or in a currency with no set rate, need human approval
 
+## Monitoring and load
+- **One id per request.** It is in the answer, in every log line and in every audit entry the request causes. Logs are JSON outside demo mode.
+- **Monitoring** in the console shows failed and waiting work, how long webhooks take, errors, and the speed of each route. Prometheus can read the same at `/monitoring/prometheus` with a `METRICS_TOKEN`.
+- **Health checks:** `/health` says the process runs, `/health/ready` that the database answers too.
+- **Load test:** `python -m app.evaluation.load_test` sends signed webhooks at a fixed rate and then checks that none was lost or handled twice. On a laptop with SQLite, up to 20 webhooks per second were answered with 95% under half a second. Roughly 10 per second or a little less can be fully processed; the rest waits in the queue. CI repeats it on PostgreSQL. See the [report](REPORT.md#load-test).
+
 ## Simulation result
 500 synthetic payment failures, seed 42:
 
@@ -131,6 +137,8 @@ Trained on 17,000 synthetic cases and tested on 16,948 others:
 It predicts better but recovers the same amount of money, because contacting a customer costs so little that both contact the same people. The [report](REPORT.md#recovery-model) explains this, and why it does not prove anything about real customers.
 
 ## Run it
+
+**Only a look?** With Docker: `docker build -t revenant-demo .`, then `docker run -p 10000:10000 revenant-demo`, and open http://localhost:10000.
 
 **Backend** (Python 3.11 or 3.12). Create `backend/.env`:
 
@@ -187,7 +195,7 @@ cd backend
 python -m pytest
 ```
 
-The [CI workflow](.github/workflows/ci.yml) runs these on SQLite and PostgreSQL, the migrations on PostgreSQL, and the frontend type check and build.
+The [CI workflow](.github/workflows/ci.yml) runs these on SQLite and PostgreSQL, the migrations on PostgreSQL, the load test on PostgreSQL, the demo container, and the frontend type check and build.
 
 ## Main API routes
 
@@ -205,10 +213,11 @@ The [CI workflow](.github/workflows/ci.yml) runs these on SQLite and PostgreSQL,
 | `GET /queue`, `POST /queue/{kind}/{id}/retry` | Waiting and failed work; try it again |
 | `GET /audit`, `/audit/verification` | Audit trail; check that nothing in it was changed |
 | `GET /metrics/summary`, `/metrics/pipelines` | Live totals |
+| `GET /monitoring`, `/monitoring/prometheus` | State of the service, for the console and for Prometheus |
 | `GET /metrics/evaluation`, `POST /evaluation/run` | Simulation results |
 | `POST /demo/...` | Simulate payments, orders, mandates, refunds, disputes and a card-testing attack (demo mode only) |
 
-Every route needs a sign-in, except `/health`, the signed webhooks, the sign-in itself and the API docs (`/docs`).
+Every route needs a sign-in, except `/health`, `/health/ready`, the signed webhooks, the sign-in itself and the API docs (`/docs`).
 
 ## Tech stack
 **Backend:** FastAPI, SQLAlchemy, PostgreSQL or SQLite, Redis, Celery
@@ -225,7 +234,8 @@ backend/app/
   services/     safety gate, fraud check, actions, ledger, reconciliation, accounts, LLM
   db/           tables, encrypted columns, audit chain
   ml/           recovery scoring and the trained model
-  evaluation/   recovery and fraud simulations, model training and benchmark
+  evaluation/   recovery and fraud simulations, model training and benchmark, load test
+  monitoring.py request ids, logs and request numbers
   domain/       statuses, state machine, currencies
 frontend/src/   operator console
 ```

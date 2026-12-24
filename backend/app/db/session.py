@@ -6,7 +6,7 @@ session style avoids two DB access patterns for a hackathon-scoped backend.
 """
 from collections.abc import Generator
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import get_settings
@@ -21,6 +21,16 @@ else:
     engine_kwargs["pool_pre_ping"] = True
 
 engine = create_engine(settings.database_url, **engine_kwargs)
+
+
+@event.listens_for(engine, "connect")
+def _use_write_ahead_log(connection, _record) -> None:
+    """One write to the disk per commit instead of several, and reading does not
+    wait for writing. As safe as before: every commit still waits for the disk."""
+    if engine.dialect.name == "sqlite":
+        connection.execute("PRAGMA journal_mode = WAL")
+
+
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, future=True)
 
 

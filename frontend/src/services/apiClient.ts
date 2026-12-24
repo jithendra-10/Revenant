@@ -12,6 +12,7 @@ import {
   EvaluationMetrics,
   KPISummary,
   LedgerEntry,
+  Monitoring,
   PipelineSummary,
   PolicySettings,
   ProviderName,
@@ -25,6 +26,7 @@ import {
 
 const metaEnv = (import.meta as any).env || {};
 // The same host as this page, because the browser keeps the session cookie to one site.
+// "/" means that the backend itself serves this page.
 export const API_BASE_URL: string = (metaEnv.VITE_API_BASE_URL || `http://${window.location.hostname}:8000`).replace(/\/$/, '');
 
 export class ApiError extends Error {
@@ -89,6 +91,7 @@ export const apiClient = {
   getSummary: () => request<KPISummary>('/metrics/summary'),
   getPipelines: () => request<PipelineSummary[]>('/metrics/pipelines'),
   getEvaluation: () => request<EvaluationMetrics>('/metrics/evaluation'),
+  getMonitoring: () => request<Monitoring>('/monitoring'),
   getSettings: () => request<PolicySettings>('/settings'),
 
   /** Returns the reason if the safety gate blocked the action. */

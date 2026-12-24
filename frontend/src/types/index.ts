@@ -251,6 +251,7 @@ export type NavigationTab =
   | 'RECEIPTS'
   | 'AUDIT'
   | 'PIPELINES'
+  | 'MONITORING'
   | 'SETTINGS';
 
 export type DemoScenario = 'PAYMENT_FAILURE' | 'CHECKOUT_ABANDONMENT' | 'MANDATE_FAILURE' | 'HIGH_VALUE' | 'CARD_TESTING';
@@ -308,6 +309,31 @@ export interface PolicySettings {
 }
 
 /** GET /metrics/evaluation: the offline run on synthetic cases. */
+interface QueueState {
+  pending: number;
+  running: number;
+  failed: number;
+  oldest_due_seconds: number;
+}
+
+export interface Monitoring {
+  requests: {
+    started_at: string;
+    per_minute: Array<{ at: string; requests: number; errors: number }>;
+    routes: Array<{
+      method: string;
+      route: string;
+      requests: number;
+      client_errors: number;
+      server_errors: number;
+      p50_ms: number | null;
+      p95_ms: number | null;
+    }>;
+  };
+  queues: { events: QueueState; actions: QueueState };
+  webhooks_last_hour: { sample: number; p50_seconds: number | null; p95_seconds: number | null };
+}
+
 export interface EvaluationMetrics {
   seed: number;
   cases: number;

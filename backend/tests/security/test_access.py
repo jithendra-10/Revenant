@@ -14,6 +14,8 @@ from app.services import auth
 PASSWORD = "correct horse battery"
 OPEN = {
     ("GET", "/health"),
+    ("GET", "/health/ready"),
+    ("GET", "/monitoring/prometheus"),  # needs its own token
     ("POST", "/webhooks/{provider_name}"),
     ("GET", "/auth/session"),
     ("POST", "/auth/login"),

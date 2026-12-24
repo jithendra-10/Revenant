@@ -10,14 +10,22 @@ In demo mode the tasks do nothing: the simulated providers live in the API
 process, which then does this work itself (see services/maintenance.py).
 """
 from celery import Celery
+from celery.signals import setup_logging
 
 from app.config import get_settings
 from app.db.session import SessionLocal
+from app.monitoring import configure_logging
 from app.redact import install_log_redaction
 from app.services import maintenance
 
 settings = get_settings()
 install_log_redaction()
+
+
+@setup_logging.connect
+def _use_our_logs(**_):  # otherwise Celery sets up its own
+    configure_logging(as_json=settings.logs_json)
+
 
 celery_app = Celery("revenant", broker=settings.redis_url, backend=settings.redis_url)
 celery_app.conf.task_default_queue = "revenant"

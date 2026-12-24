@@ -44,7 +44,6 @@ def _do_not_wait_for_the_disk(connection, _record):
     if engine.dialect.name != "sqlite":
         return
     connection.execute("PRAGMA synchronous = OFF")
-    connection.execute("PRAGMA journal_mode = MEMORY")
 
 
 @pytest.fixture(autouse=True)
