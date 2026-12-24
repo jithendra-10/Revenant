@@ -11,12 +11,12 @@ Updated after every change. Newest entry first. The plan is in [PLAN.md](PLAN.md
 | 3. Make it safe with money | Merged, CI passing |
 | 4. Fraud risk check | Merged, CI passing |
 | 5. Finance-grade controls | Merged, CI passing |
-| 6. Recovery model | Code finished, in review |
+| 6. Recovery model | Merged, CI passing |
 | 7. Prove it | Not started |
 
-**Tests:** 381 pass, 0 fail (2026-12-24, on SQLite on the development machine). The last CI run was Phase 5, with 365.
+**Tests:** 381 pass, 0 fail (2026-12-24, in CI; 377 of them also on PostgreSQL)
 
-**Next:** let CI run Phase 6 and merge it, then Phase 7 (prove it).
+**Next:** Phase 7 (prove it).
 
 **Waiting on the project owner:**
 - Revoke the exposed LLM key and put a new one in `.env` and `backend/.env`.
@@ -33,7 +33,7 @@ Phase 6, recovery model:
 - The app needs no new package. The model is a small file of weights, and scikit-learn is only needed to train it again.
 - What did not improve: the money recovered. A plain average per failure reason also predicts just as well.
 
-Checks: 16 more tests, and the Analytics and Settings screens in a browser.
+Checks: 16 more tests, and the Analytics and Settings screens in a browser. CI passed on SQLite and PostgreSQL, and it was merged.
 
 ### 2026-12-23
 Phase 5, finance-grade controls:
