@@ -20,7 +20,7 @@ COPY --from=console /console/dist ./console
 RUN useradd --create-home revenant && mkdir /data && chown revenant /data
 USER revenant
 # No keys: with none set, no email is sent and no AI service is called.
-ENV DEMO_MODE=true CONSOLE_DIR=console DATABASE_URL=sqlite:////data/demo.db TTS_PROVIDER=none LOG_JSON=true \
+ENV DEMO_MODE=true DEMO_DATA=true CONSOLE_DIR=console DATABASE_URL=sqlite:////data/demo.db TTS_PROVIDER=none LOG_JSON=true \
     COOKIE_SECURE=false PORT=10000 PYTHONDONTWRITEBYTECODE=1
 EXPOSE 10000
 CMD ["sh", "-c", "rm -f /data/demo.db* && alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port $PORT"]

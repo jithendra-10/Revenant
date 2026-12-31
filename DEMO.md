@@ -11,9 +11,9 @@ One container serves the backend and the console. Payments are simulated, no key
 3. When it is running, open the address Render shows and try each role once.
 4. Put the address at the top of the README.
 
-A push to `main` updates it after CI passes, which also empties it.
+A push to `main` updates it after CI passes, which also resets it.
 
-A free service sleeps after 15 minutes without visitors and then needs about a minute to wake up. Open it before an interview. It starts empty each time.
+A free service sleeps after 15 minutes without visitors and then needs about a minute to wake up. Open it before an interview. Each start makes 17 new sample cases: paid, waiting, refunded, disputed, for approval, and one blocked for fraud. They go through the real webhook code (`DEMO_DATA=true`, [`demo_data.py`](backend/app/demo_data.py)).
 
 **Anywhere else that runs containers:**
 

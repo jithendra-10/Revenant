@@ -167,7 +167,7 @@ From `backend/`, after installing the requirements. None of these needs a key.
 
 | Number | Command |
 |---|---|
-| 397 tests | `python -m pytest` |
+| 403 tests | `python -m pytest` |
 | Recovery rate 56.4%, 389 contacts, 0 violations | The command under [Simulation results](#simulation-results), or **Analytics** in the console |
 | 96.5% of normal customers not affected by the fraud check | `python -m app.evaluation.fraud_simulation stripe` |
 | Load test | `python -m app.evaluation.load_test` |
@@ -197,7 +197,7 @@ The [CI runs](https://github.com/jithendra-10/Revenant/actions) show the tests a
 - There is no second factor, single sign-on or limit per IP address. Somebody who knows a username can keep that account locked with wrong passwords.
 
 ## Tests
-397 pass and 0 fail on SQLite, locally (Python 3.12, network blocked). CI passes the same 397 on SQLite (Python 3.11) and 393 of them on PostgreSQL. It also builds and starts the demo container; the other 4 test the migrations. CI runs the migrations on PostgreSQL separately, but on an empty database: converting existing data in `0006` is tested on SQLite only.
+403 pass and 0 fail on SQLite, locally (Python 3.12). CI has not run the 6 newest yet; it passed 397 on SQLite (Python 3.11) and 393 of them on PostgreSQL. It also builds and starts the demo container; the other 4 test the migrations. CI runs the migrations on PostgreSQL separately, but on an empty database: converting existing data in `0006` is tested on SQLite only.
 
 One suite ([`test_every_provider.py`](backend/tests/providers/test_every_provider.py)) runs against all three providers. It sends signed webhooks in each provider's own format and covers forged and repeated events, all three pipelines, approval, missed webhooks and provider outages.
 
@@ -218,6 +218,7 @@ Checked in a browser, from a clean copy with a new SQLite database:
 - All ten screens in Phase 1; Phase 2 rechecked the overview, cases, case detail, approval and ledger
 - Phase 3: refund, lost and won dispute, balances, a planted mismatch, retrying a failed event, settings, and the background worker finishing abandoned work
 - Phase 4: a card-testing attack, its reasons and history, and the approval window for a medium risk
+- Phase 8: the sample cases on the Overview, cases, approvals, ledger, case and Monitoring screens
 - Phase 7: the Monitoring screen, and the console served by the backend itself. Also every screen of the live demo on Render, with no errors
 - Phase 6: the Analytics and Settings screens
 - Phase 5: sign-in and sign-out as operator, approver and admin, an approval refused and one given, the accounts list, and the audit check before and after a row was edited in the database
@@ -241,7 +242,7 @@ Checked in a browser, from a clean copy with a new SQLite database:
 | 29 | Low | With PayPal, one card used by many customers is not detected | None planned |
 | 26 | Low | Reconciliation knows only our own cases. It does not read bank payouts or provider fees | None planned |
 | 27 | Low | PayPal does not say how much of a partly refunded payment was refunded, so those payments cannot be fully checked | None planned |
-| 34 | Medium | The public demo has no limit per visitor, and visitors share accounts and data. A restart empties it | None planned |
+| 34 | Medium | The public demo has no limit per visitor, and visitors share accounts and data. A restart resets it | None planned |
 | 35 | Low | Request numbers on the Monitoring screen are for one process and start again with it | None planned |
 | 24 | Low | Rupee rates are fixed settings, not live rates | None planned |
 | 18 | Low | The UI has no React type definitions, so the type check misses some mistakes | 7 |
@@ -250,6 +251,7 @@ Checked in a browser, from a clean copy with a new SQLite database:
 ## Fixed
 | Date | Issue |
 |---|---|
+| 2026-12-31 | The public demo opened with no cases |
 | 2026-12-24 | An LLM key was in the code and git history (#1). The project owner deleted it at the provider, and this history no longer contains it |
 | 2026-12-24 | One test failed when it ran at night in India |
 | 2026-12-24 | Under load, webhooks were answered after many seconds, late enough for a provider to send them again |

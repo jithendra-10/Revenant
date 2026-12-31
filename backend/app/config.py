@@ -13,6 +13,8 @@ class Settings(BaseSettings):
 
     app_env: str = "development"
     demo_mode: bool = True
+    # Fill an empty demo with sample cases when the backend starts.
+    demo_data: bool = False
 
     database_url: str = "postgresql+psycopg2://revenant:revenant@localhost:5432/revenant"
     redis_url: str = "redis://localhost:6379/0"
