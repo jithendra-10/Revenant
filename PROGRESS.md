@@ -13,9 +13,9 @@ Updated after every change. Newest entry first. The plan is in [PLAN.md](PLAN.md
 | 5. Finance-grade controls | Merged, CI passing |
 | 6. Recovery model | Merged, CI passing |
 | 7. Prove it | Merged, CI passing, demo online. Video left |
-| 8. First impression | Code finished, in review. License and Render connection left |
+| 8. First impression | Merged, CI passing. License and Render connection left |
 
-**Tests:** 403 pass, 0 fail (2026-12-31, on SQLite on the development machine). The last CI run had 397.
+**Tests:** 403 pass, 0 fail (2026-12-31, in CI; 399 of them also on PostgreSQL)
 
 **Next:** record the video (project owner).
 
