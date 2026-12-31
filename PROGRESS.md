@@ -13,16 +13,25 @@ Updated after every change. Newest entry first. The plan is in [PLAN.md](PLAN.md
 | 5. Finance-grade controls | Merged, CI passing |
 | 6. Recovery model | Merged, CI passing |
 | 7. Prove it | Merged, CI passing, demo online. Video left |
+| 8. First impression | Merged, CI passing. License and Render connection left |
 
-**Tests:** 397 pass, 0 fail (2026-12-24, in CI; 393 of them also on PostgreSQL)
+**Tests:** 403 pass, 0 fail (2026-12-31, in CI; 399 of them also on PostgreSQL)
 
 **Next:** record the video (project owner).
 
 **Waiting on the project owner:**
+- Connect Render to the public repository, or the demo does not get these changes.
 - Record the video. The script is in [DEMO.md](DEMO.md).
+- Choose a license.
 - Create Stripe and PayPal test accounts, to try the adapters on the real sandboxes.
 
 ## Log
+
+### 2026-12-31
+Phase 8, first impression:
+- **The demo opened empty.** It now makes 17 sample cases when it starts. They are real webhooks from the simulated providers, not rows written to the tables, so the ledger and audit log are right too.
+- **README** cut from 2,200 to about 700 words, with a diagram and screenshots. The rest moved to [docs/DETAILS.md](docs/DETAILS.md).
+- **Overview:** the status is no longer cut off, and services that are switched off no longer look like errors.
 
 ### 2026-12-24
 The repository is public. It was started again from the state of 2026-12-23, without the earlier drafts. The commits of all seven phases are kept; their pull requests are not.

@@ -104,6 +104,16 @@ Fraud detection supports recovery; it is not a second product. The question it a
 
 **Done when:** a stranger can open the demo and check every resume number in this repo.
 
+## Phase 8: First impression
+- [x] Sample cases in the demo, so that it does not open empty
+- [x] Short README with screenshots and a diagram; the details are in [docs/DETAILS.md](docs/DETAILS.md)
+- [ ] License and GitHub topics (project owner chooses the license)
+- [ ] Connect Render to the public repository (project owner)
+
+**Done when:** a visitor understands the project in one minute.
+
+**Next idea:** try one provider's test mode for real (Stripe or Razorpay).
+
 ## Not doing
 - More screens or extra LLM features
 - Automatic phone calls to customers

@@ -137,6 +137,9 @@ class BackgroundWorker:
         self._thread.join(timeout=10)
 
     def _loop(self) -> None:
+        from app import demo_data  # deferred: avoid import cycle
+
+        self._run(demo_data.fill_if_empty)  # here, so that the API answers meanwhile
         next_scan = time.monotonic() + SCAN_SECONDS
         while not self._stop.wait(QUEUE_SECONDS):
             self._run(drain_queues)

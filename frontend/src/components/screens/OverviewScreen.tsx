@@ -15,6 +15,12 @@ interface OverviewScreenProps {
   onNavigateToTab: (tab: NavigationTab) => void;
 }
 
+/** Not errors: these services have no key, as in the public demo. The audit log keeps the exact entry. */
+const SWITCHED_OFF: Record<string, [string, string]> = {
+  LLM_NOT_CONFIGURED: ['AI explanation skipped', 'AI text is switched off'],
+  'RESEND_API_KEY not configured': ['Email simulated', 'Not sent: email is switched off'],
+};
+
 export const OverviewScreen: React.FC<OverviewScreenProps> = ({
   metrics,
   pipelines,
@@ -91,7 +97,7 @@ export const OverviewScreen: React.FC<OverviewScreenProps> = ({
                 )}
                 {priority.map((c) => (
                   <tr key={c.id} id={`case-row-${c.id}`} onClick={() => onSelectCase(c.id)} className="hover:bg-slate-800/50 cursor-pointer">
-                    <td className="py-2.5 px-3 font-mono font-bold text-slate-100 text-[11px]">{c.id}</td>
+                    <td className="py-2.5 px-3 font-mono font-bold text-slate-100 text-[11px] whitespace-nowrap" title={c.id}>…{c.id.slice(-8)}</td>
                     <td className="py-2.5 px-3"><PipelineBadge pipeline={c.pipeline} size="sm" /></td>
                     <td className="py-2.5 px-3 font-mono text-white">{formatMoney(c.amount, c.currency)}</td>
                     <td className="py-2.5 px-3 font-mono text-slate-200">{formatPercent(c.recoverability, 0)}</td>
@@ -112,10 +118,10 @@ export const OverviewScreen: React.FC<OverviewScreenProps> = ({
             {recentEvents.slice(0, 8).map((ev) => (
               <div key={ev.id} className="p-2.5 rounded bg-slate-900/60 border border-slate-800/80 text-xs space-y-1">
                 <div className="flex items-center justify-between text-[10px] text-slate-400">
-                  <span>{formatLabel(ev.event_type)}</span>
+                  <span>{SWITCHED_OFF[ev.details]?.[0] ?? formatLabel(ev.event_type)}</span>
                   <span>{formatRelativeTime(ev.timestamp)}</span>
                 </div>
-                <div className="text-slate-200 text-[11px] break-words">{ev.details}</div>
+                <div className="text-slate-200 text-[11px] break-words">{SWITCHED_OFF[ev.details]?.[1] ?? ev.details}</div>
               </div>
             ))}
           </div>
